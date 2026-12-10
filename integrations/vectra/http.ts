@@ -5,6 +5,9 @@ import { HttpError, readJson, sendJson } from '../../server/http/app';
 import type { RemoteFeature } from '../../server/http/remote';
 import type { CreativeDirectorService } from '../creative/director';
 import type { ProjectRegistry } from '../projects/registry';
+import type { LifecycleManager } from '../shared/lifecycle';
+import type { IntegrationManager } from '../shared/manager';
+import { validatePrompt } from '../shared/security';
 import type { IntegrationTool } from '../shared/types';
 import type { VideoEngineAdapter } from '../video-engine/adapter';
 
@@ -17,6 +20,9 @@ export interface VectraRoutesDeps {
   projects: ProjectRegistry;
   videoEngine: VideoEngineAdapter;
   creative: CreativeDirectorService;
+  integrations?: IntegrationManager;
+  lifecycle?: LifecycleManager;
+  vectraRoot?: string;
   isRemote: (req: IncomingMessage) => boolean;
   remoteAllows: (req: IncomingMessage, feature: RemoteFeature) => boolean;
 }
@@ -30,6 +36,95 @@ export function createVectraRoutes(deps: VectraRoutesDeps) {
 
   return (req: IncomingMessage, res: ServerResponse, path: string): boolean => {
     const method = req.method ?? 'GET';
+
+    if (path === '/api/vectra/system/status') {
+      if (method !== 'GET') {
+        res.setHeader('Allow', 'GET');
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return true;
+      }
+      if (!deps.lifecycle) {
+        sendJson(res, 503, { error: 'Lifecycle manager unavailable' });
+        return true;
+      }
+      sendJson(res, 200, deps.lifecycle.getStatus());
+      return true;
+    }
+
+    if (path === '/api/vectra/system/restart') {
+      if (method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return true;
+      }
+      if (deps.isRemote(req) && !deps.remoteAllows(req, 'spawn')) {
+        sendJson(res, 403, { error: 'Remote restart requires spawn permission' });
+        return true;
+      }
+      if (!deps.lifecycle) {
+        sendJson(res, 503, { error: 'Lifecycle manager unavailable' });
+        return true;
+      }
+      const r = deps.lifecycle.requestRestart();
+      sendJson(res, r.ok ? 202 : 409, r);
+      return true;
+    }
+
+    if (path === '/api/vectra/hub/instruction') {
+      if (method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return true;
+      }
+      if (deps.isRemote(req) && !deps.remoteAllows(req, 'messages')) {
+        sendJson(res, 403, { error: 'Remote messages are disabled (add messages to HABBLAUD_REMOTE_ALLOW)' });
+        return true;
+      }
+      readJson(req)
+        .then(async (body) => {
+          const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+          const agentId = typeof b.agentId === 'string' ? b.agentId.trim() : '';
+          const promptCheck = validatePrompt(b.prompt);
+          if (!promptCheck.ok) return sendJson(res, 400, { ok: false, error: promptCheck.error });
+          const actor = deps.isRemote(req) ? 'remote-mobile' : 'local-ui';
+
+          if (agentId === 'vectra:creative-director') {
+            const brief = deps.creative.createBrief({ idea: promptCheck.value });
+            if (!brief.ok) return sendJson(res, 400, brief);
+            const conc = deps.creative.conceptualize(brief.production.id);
+            if (!conc.ok) return sendJson(res, 400, conc);
+            return sendJson(res, 200, {
+              ok: true,
+              productionId: brief.production.id,
+              message: `Brief y guion creados: ${brief.production.title}`,
+            });
+          }
+
+          if (agentId === 'vectra:civica-hub') {
+            if (!deps.integrations) return sendJson(res, 503, { ok: false, error: 'Integrations unavailable' });
+            const civica = deps.projects.get('civica');
+            if (!civica) return sendJson(res, 404, { ok: false, error: 'Proyecto Civica no registrado' });
+            const tool: IntegrationTool =
+              typeof b.tool === 'string' && TOOLS.has(b.tool) ? (b.tool as IntegrationTool) : 'opencode';
+            const resSpawn = await deps.integrations.spawn(tool, { cwd: civica.path, prompt: promptCheck.value }, actor);
+            return sendJson(res, resSpawn.ok ? 200 : 400, resSpawn);
+          }
+
+          if (agentId === 'vectra:superagentes-hub') {
+            if (!deps.integrations) return sendJson(res, 503, { ok: false, error: 'Integrations unavailable' });
+            const root = deps.vectraRoot || deps.projects.get('vectra-command-center')?.path || '';
+            if (!root) return sendJson(res, 404, { ok: false, error: 'Proyecto raíz no encontrado' });
+            const tool: IntegrationTool =
+              typeof b.tool === 'string' && TOOLS.has(b.tool) ? (b.tool as IntegrationTool) : 'antigravity';
+            const resSpawn = await deps.integrations.spawn(tool, { cwd: root, prompt: promptCheck.value }, actor);
+            return sendJson(res, resSpawn.ok ? 200 : 400, resSpawn);
+          }
+
+          return sendJson(res, 404, { ok: false, error: `Agente de Hub desconocido: ${agentId}` });
+        })
+        .catch((err) => fail(res, err));
+      return true;
+    }
 
     if (path === '/api/vectra/projects') {
       if (method === 'GET') {

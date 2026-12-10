@@ -102,12 +102,12 @@ export class HermesAdapter implements ToolAdapter {
       canObserveSessions: true,
       canObserveSubagents: true,
       canSpawnSession: true,
-      canSendInstruction: false,
+      canSendInstruction: true,
       canApprovePermissions: false,
       canStopExecution: true,
       limitations: [
-        'Hermes runs tasks spawned from Vectra via `hermes -z` (one-shot) and supports stopping those spawned processes.',
-        'Follow-up instructions in existing external Hermes REPL/Desktop sessions are not externally injectable; start a new task or use OpenCode directly.',
+        'Follow-up instructions to Hermes sessions use `hermes --resume <id> -z` (for DB sessions) or launch a new `hermes -z` turn in the session directory.',
+        'Interactive approval prompts in external Hermes REPL/Desktop sessions are read-only.',
         cfg.usesOpenCodeProvider
           ? `Hermes is currently configured with OpenCode inference (${cfg.provider ?? 'opencode'}) and delegates coding tasks to OpenCode CLI.`
           : 'Hermes orchestrates OpenCode via its terminal/process tools when coding.',
@@ -258,8 +258,8 @@ export class HermesAdapter implements ToolAdapter {
                 typeof row.parent_session_id === 'string' && row.parent_session_id
                   ? row.parent_session_id
                   : undefined,
-              controllable: false,
-              controlReason: 'Observed via Hermes state.db (external session).',
+              controllable: Boolean(this.binaryPath),
+              controlReason: this.binaryPath ? undefined : 'Hermes binary required to resume/send instruction',
               startedAt: startedMs,
               lastEventAt: lastMs,
               resultSummary: desc.slice(0, 240),
@@ -291,8 +291,8 @@ export class HermesAdapter implements ToolAdapter {
         cwd: p.cwd,
         model: p.model,
         status: p.status,
-        controllable: p.status === 'working' && !p.child.killed,
-        controlReason: p.status !== 'working' ? 'One-shot Hermes task finished' : undefined,
+        controllable: Boolean(this.binaryPath),
+        controlReason: this.binaryPath ? undefined : 'Hermes binary not found',
         startedAt: p.startedAt,
         lastEventAt: p.lastEventAt,
         lastError: p.lastError,
@@ -308,7 +308,7 @@ export class HermesAdapter implements ToolAdapter {
     return this.readActivity();
   }
 
-  async spawnSession(opts: SpawnSessionRequest): Promise<SpawnSessionResult> {
+  async spawnSession(opts: SpawnSessionRequest & { resumeSessionId?: string }): Promise<SpawnSessionResult> {
     const cwdCheck = validateProjectDir(opts.cwd, this.opts.allowedRoots);
     if (!cwdCheck.ok) return { ok: false, error: cwdCheck.error };
 
@@ -321,9 +321,12 @@ export class HermesAdapter implements ToolAdapter {
     }
 
     const sessionId = `hermes-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    const hermesArgs = ['-z', promptCheck.value];
+    const hermesArgs = ['-z', promptCheck.value, '--in', cwdCheck.value];
+    if (opts.resumeSessionId && /^[A-Za-z0-9._:-]+$/.test(opts.resumeSessionId)) {
+      hermesArgs.push('--resume', opts.resumeSessionId);
+    }
     if (opts.model && /^[A-Za-z0-9._:/-]+$/.test(opts.model)) {
-      hermesArgs.unshift('--model', opts.model);
+      hermesArgs.unshift('-m', opts.model);
     }
 
     const isCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(inst.binaryPath);
@@ -399,12 +402,25 @@ export class HermesAdapter implements ToolAdapter {
     return { ok: true, sessionId, pid: child.pid };
   }
 
-  async sendInstruction(_sessionId: string, _prompt: string): Promise<ControlActionResult> {
-    return {
-      ok: false,
-      unsupported: true,
-      error: 'Hermes one-shot tasks do not accept mid-flight follow-up instructions; launch a new task or use OpenCode.',
-    };
+  async sendInstruction(sessionId: string, prompt: string): Promise<ControlActionResult> {
+    const cleanId = sessionId.replace(/^hermes:/, '');
+    const promptCheck = validatePrompt(prompt);
+    if (!promptCheck.ok) return { ok: false, error: promptCheck.error };
+
+    const sessions = await this.readActivity();
+    const target = sessions.find((s) => s.externalId === cleanId || s.id === sessionId);
+    const cwd = target?.cwd || userHomeDir();
+    // Vectra-spawned local IDs (hermes-*) start a new -z turn in the same cwd; DB session IDs use --resume
+    const isLocalSpawnId = cleanId.startsWith('hermes-');
+    const res = await this.spawnSession({
+      cwd,
+      prompt: promptCheck.value,
+      model: target?.model,
+      ...(isLocalSpawnId ? {} : { resumeSessionId: cleanId }),
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    this.log.add('info', 'instruction', `Sent instruction to Hermes (${cleanId} -> ${res.sessionId})`, res.sessionId);
+    return { ok: true };
   }
 
   async stopExecution(sessionId: string): Promise<ControlActionResult> {

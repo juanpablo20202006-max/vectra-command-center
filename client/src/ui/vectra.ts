@@ -117,7 +117,7 @@ export class VectraPanel {
   private creativeIdeaInput: HTMLTextAreaElement;
   private creativeDelegateSelect: HTMLSelectElement;
   private productionsEl: HTMLElement;
-
+  private systemBarEl: HTMLElement;
   private refreshTimer: number | null = null;
 
   constructor(_ctx: UiContext) {
@@ -152,6 +152,7 @@ export class VectraPanel {
     }
 
     this.feedbackEl = h('div', { class: 'vectra-feedback', hidden: true });
+    this.systemBarEl = h('div', { class: 'vectra-tool-card' });
 
     // --- TAB 1: AGENTS ---
     this.toolsEl = h('div', { class: 'vectra-tools' });
@@ -301,7 +302,7 @@ export class VectraPanel {
     );
     this.tabViews.set('creative', creativeView);
 
-    const body = h('div', { class: 'vectra-body' }, this.feedbackEl, agentsView, projectsView, creativeView);
+    const body = h('div', { class: 'vectra-body' }, this.systemBarEl, this.feedbackEl, agentsView, projectsView, creativeView);
     const dialog = h(
       'div',
       { class: 'vectra-dialog', role: 'dialog', attrs: { 'aria-label': 'Vectra Command Center' } },
@@ -468,13 +469,18 @@ export class VectraPanel {
 
   async refresh(): Promise<void> {
     try {
-      const [statusRes, sessRes, projRes, engRes, prodRes] = await Promise.all([
+      const [statusRes, sessRes, projRes, engRes, prodRes, sysRes] = await Promise.all([
         fetch('/api/integrations/status'),
         fetch('/api/integrations/sessions'),
         fetch('/api/vectra/projects'),
         fetch('/api/vectra/video-engine/status'),
         fetch('/api/vectra/creative/productions'),
+        fetch('/api/vectra/system/status'),
       ]);
+      if (sysRes.ok) {
+        const sys = (await sysRes.json()) as { mode: string; pid: number; uptimeSec: number; tailscaleIp?: string; remotePort?: number };
+        this.renderSystemBar(sys);
+      }
       if (statusRes.ok) {
         const st = (await statusRes.json()) as { tools?: ToolSnapshot[]; audit?: AuditItem[] };
         this.renderTools(st.tools ?? []);
@@ -497,6 +503,59 @@ export class VectraPanel {
       }
     } catch {
       // Ignore transient polling errors
+    }
+  }
+
+  private renderSystemBar(sys: { mode: string; pid: number; uptimeSec: number; tailscaleIp?: string; remotePort?: number }): void {
+    this.systemBarEl.innerHTML = '';
+    const restartBtn = h('button', {
+      class: 'ui-btn vectra-danger',
+      type: 'button',
+      text: 'Reiniciar Vectra',
+      on: { click: () => void this.restartSystem() },
+    });
+    const tsText = sys.tailscaleIp && sys.remotePort ? ` · Tailscale: https://${sys.tailscaleIp}:${sys.remotePort}` : '';
+    this.systemBarEl.append(
+      h(
+        'div',
+        { class: 'vectra-tool-head' },
+        h('span', { text: `Entorno: ${sys.mode.toUpperCase()} · PID ${sys.pid} · Activo ${sys.uptimeSec}s${tsText}` }),
+        restartBtn,
+      ),
+    );
+  }
+
+  private async restartSystem(): Promise<void> {
+    if (!window.confirm('¿Reiniciar Vectra Command Center de forma segura?')) return;
+    this.showFeedback('Reiniciando Vectra Command Center...');
+    try {
+      const res = await fetch('/api/vectra/system/restart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!res.ok) {
+        const d = (await res.json()) as { error?: string };
+        this.showFeedback(d.error || `HTTP ${res.status}`, true);
+        return;
+      }
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1_000));
+        try {
+          const ping = await fetch('/api/vectra/system/status');
+          if (ping.ok) {
+            this.showFeedback('Vectra Command Center reiniciado y disponible.');
+            void this.refresh();
+            return;
+          }
+        } catch {
+          // Still restarting
+        }
+      }
+      this.showFeedback('Reinicio en curso; recarga la página en unos segundos.');
+    } catch (err) {
+      this.showFeedback(err instanceof Error ? err.message : 'Error al reiniciar', true);
     }
   }
 

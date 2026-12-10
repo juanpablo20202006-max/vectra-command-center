@@ -97,7 +97,7 @@ export class IntegrationOfficeBridge {
     const subs = sessions.filter((s) => !!s.parentSessionId);
 
     for (const s of [...mains, ...subs]) {
-      const key = `${tool}:${s.externalId}`;
+      const key = s.id;
       activeKeys.add(key);
       const isSub = !!s.parentSessionId;
       const status = mapStatus(s.status, isSub);

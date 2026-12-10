@@ -35,10 +35,7 @@ export function composerMode(agent: AgentInfo | undefined, env: ComposerEnv): Co
   }
   if (!agent || agent.status === 'offline' || agent.status === 'done') return { kind: 'off', text: tr('Sessão encerrada') };
   if (agent.provider === 'grok') return { kind: 'off', text: tr('O Grok Build não recebe mensagens pelo escritório: escreva no terminal do grok') };
-  if (agent.provider === 'hermes') {
-    return { kind: 'hint', text: 'Hermes ejecuta tareas one-shot desde Vectra; inicia una nueva tarea para continuar con el contexto.' };
-  }
-  if (agent.provider === 'antigravity' || agent.provider === 'opencode') {
+  if (agent.provider === 'antigravity' || agent.provider === 'opencode' || agent.provider === 'hermes' || agent.provider === 'external') {
     if (!env.enabled) return { kind: 'off', text: 'Mensajería desactivada en el servidor.' };
     if (!env.local) return { kind: 'off', text: 'Sin permiso remoto para enviar instrucciones (habilita messages en HABBLAUD_REMOTE_ALLOW).' };
     if (!agent.canMessage) {
@@ -46,7 +43,11 @@ export function composerMode(agent: AgentInfo | undefined, env: ComposerEnv): Co
         kind: 'hint',
         text: agent.provider === 'antigravity'
           ? 'Sesión externa de Antigravity (solo observación). Inicia la sesión desde Vectra para enviar seguimiento.'
-          : 'Sesión de OpenCode en modo solo lectura.',
+          : agent.provider === 'hermes'
+            ? 'Sesión de Hermes en modo solo observación.'
+            : agent.provider === 'opencode'
+              ? 'Sesión de OpenCode en modo solo lectura.'
+              : 'Agente externo en modo solo observación.',
       };
     }
     return { kind: 'ready' };

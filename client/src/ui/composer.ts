@@ -539,12 +539,18 @@ export class MessageComposer {
     this.providers.set(agentId, this.provider);
     this.setState(agentId, { phase: 'sending', at: Date.now() });
 
-    if (this.provider === 'antigravity' || this.provider === 'opencode' || this.provider === 'hermes') {
+    if (agentId.startsWith('vectra:') || this.provider === 'antigravity' || this.provider === 'opencode' || this.provider === 'hermes' || this.provider === 'external') {
       try {
-        const res = await fetch(`/api/integrations/sessions/${encodeURIComponent(agentId)}/instruction`, {
+        const endpoint = agentId.startsWith('vectra:')
+          ? '/api/vectra/hub/instruction'
+          : `/api/integrations/sessions/${encodeURIComponent(agentId)}/instruction`;
+        const payload = agentId.startsWith('vectra:')
+          ? { agentId, prompt: messageText(raw) }
+          : { tool: this.provider, prompt: messageText(raw) };
+        const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tool: this.provider, prompt: messageText(raw) }),
+          body: JSON.stringify(payload),
         });
         const data = (await res.json()) as { ok?: boolean; error?: string };
         if (!res.ok || !data.ok) {

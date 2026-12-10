@@ -55,6 +55,7 @@ import { ProjectRegistry } from '../integrations/projects/registry';
 import { VideoEngineAdapter } from '../integrations/video-engine/adapter';
 import { CreativeDirectorService } from '../integrations/creative/director';
 import { createVectraRoutes } from '../integrations/vectra/http';
+import { LifecycleManager } from '../integrations/shared/lifecycle';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -173,6 +174,9 @@ const office = new Office({
     ? () => {
         const set = new Set(late.messages?.reachable() ?? []);
         for (const id of integrations.getControllableOfficeIds()) set.add(id);
+        set.add('vectra:creative-director');
+        set.add('vectra:civica-hub');
+        set.add('vectra:superagentes-hub');
         return set;
       }
     : undefined,
@@ -224,6 +228,14 @@ const vectraProjects = new ProjectRegistry({
   allowedRoots: allowedWorkspaceRoots,
 });
 const videoEngine = new VideoEngineAdapter(config.dataDir);
+const lifecycle = new LifecycleManager({
+  inDocker: config.inDocker,
+  rootDir: config.rootDir,
+  port: config.port,
+  remotePort: config.remote?.port,
+  startedAt,
+  onShutdown: (reason) => shutdown(reason),
+});
 const creativeDirector = new CreativeDirectorService({
   dataDir: config.dataDir,
   office,
@@ -609,6 +621,9 @@ const api = createApiHandler({
     projects: vectraProjects,
     videoEngine,
     creative: creativeDirector,
+    integrations,
+    lifecycle,
+    vectraRoot: config.rootDir,
     isRemote: isRemoteRequest,
     remoteAllows: (req, f) => !isRemoteRequest(req) || (config.remote?.allow.has(f) ?? false),
   }),

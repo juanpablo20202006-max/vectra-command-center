@@ -539,14 +539,14 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       return true;
     }
     if (path.startsWith('/api/integrations/') && deps.integrations) {
-      if (!trusted(req)) {
+      if (!isRemote(req) && !isLoopbackHost(req.headers.host)) {
         sendJson(res, 403, { error: denied(req, tr('acesso negado')) });
         return true;
       }
       if (deps.integrations(req, res, path)) return true;
     }
     if (path.startsWith('/api/vectra/') && deps.vectra) {
-      if (!trusted(req)) {
+      if (!isRemote(req) && !isLoopbackHost(req.headers.host)) {
         sendJson(res, 403, { error: denied(req, tr('acesso negado')) });
         return true;
       }

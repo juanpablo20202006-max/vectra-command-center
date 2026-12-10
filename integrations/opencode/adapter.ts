@@ -371,10 +371,12 @@ export class OpenCodeAdapter implements ToolAdapter {
 
   async sendInstruction(sessionId: string, prompt: string): Promise<ControlActionResult> {
     const cleanId = sessionId.replace(/^opencode:/, '');
+    const proc = this.spawned.get(cleanId);
     const sessions = await this.readActivity();
-    const target = sessions.find((s) => s.externalId === cleanId || s.id === sessionId);
-    const cwd = target?.cwd || userHomeDir();
-    const res = await this.spawnSession({ cwd, prompt, model: target?.model }, cleanId);
+    const target = sessions.find((s) => s.id === sessionId || s.externalId === cleanId);
+    const cwd = proc?.cwd || target?.cwd || userHomeDir();
+    const realSessionId = proc?.externalSessionId || (cleanId.startsWith('oc-') ? undefined : cleanId);
+    const res = await this.spawnSession({ cwd, prompt, model: proc?.model || target?.model }, realSessionId);
     if (!res.ok) return { ok: false, error: res.error };
     return { ok: true };
   }
