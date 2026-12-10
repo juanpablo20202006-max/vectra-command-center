@@ -48,6 +48,8 @@ import { discoverGrokDirs } from './sources/grok/accounts';
 import { GrokSource } from './sources/grok/source';
 import { OpenCodeSource } from './sources/opencode/source';
 import { ExternalSource } from './sources/external/source';
+import { IntegrationManager } from '../integrations/shared/manager';
+import { createIntegrationRoutes } from '../integrations/shared/http';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -173,6 +175,17 @@ const codexLive: CodexLive | undefined = codex;
 // HABBLAUD_EXTERNAL=0 desliga (a rota responde 404).
 const external = config.external ? new ExternalSource({ accounts, office, ttlMin: config.externalTtlMin }) : undefined;
 if (external) agents.add(external);
+
+const allowedWorkspaceRoots = process.env.VECTRA_ALLOWED_ROOTS
+  ? process.env.VECTRA_ALLOWED_ROOTS.split(',').map((s) => s.trim()).filter(Boolean)
+  : undefined;
+const integrations = new IntegrationManager({
+  office,
+  accounts,
+  dataDir: config.dataDir,
+  allowedRoots: allowedWorkspaceRoots,
+});
+void integrations.start();
 // Chave local do hook do Codex (codex/key.ts), só com o Codex no escritório: a prova das chamadas do hook que não vêm
 // pelo loopback (no Docker, todas). Fora do Docker, ~/.habblaud/codex-hook.key (a pasta do codex-hook.json que o hook lê),
 // criada se faltar, depois da migração do ~/.codetown lá em cima; no Docker, só lida do arquivo que o docker:up monta
@@ -508,6 +521,15 @@ const api = createApiHandler({
   remote: config.remote ? { is: isRemoteRequest, allows: (f) => config.remote!.allow.has(f) } : undefined,
   push: push ? createPushRoutes(push) : undefined,
   world: world ? createWorldRoutes(world, worldViewer, worldSocial) : undefined,
+  integrations: createIntegrationRoutes({
+    manager: integrations,
+    isRemote: isRemoteRequest,
+    remoteAllows: (req, f) => !isRemoteRequest(req) || (config.remote?.allow.has(f) ?? false),
+    isLoopbackClient: (req) => {
+      const a = (req.socket.remoteAddress ?? '').replace(/^::ffff:/i, '');
+      return a === '::1' || /^127\./.test(a);
+    },
+  }),
 });
 
 const server = http.createServer();
@@ -698,6 +720,7 @@ function shutdown(signal: string): void {
   clearInterval(ticker);
   stats.stop();
   agents.stop();
+  void integrations.stop();
   accounts.stop();
   hub.stop();
   terminals?.stop();

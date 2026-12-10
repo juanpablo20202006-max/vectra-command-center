@@ -12,7 +12,7 @@ const DATA_DIR = mkdtempSync(join(tmpdir(), 'habblaud-vitest-'));
 
 export default defineConfig({
   test: {
-    include: ['server/**/*.test.ts', 'shared/**/*.test.ts', 'client/src/**/*.test.ts'],
+    include: ['server/**/*.test.ts', 'shared/**/*.test.ts', 'client/src/**/*.test.ts', 'integrations/**/*.test.ts'],
     environment: 'node',
     env: { HABBLAUD_DATA_DIR: DATA_DIR, HABBLAUD_USAGE_DIR: join(DATA_DIR, 'usage') },
   },

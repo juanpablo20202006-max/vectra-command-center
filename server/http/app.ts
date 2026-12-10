@@ -120,6 +120,8 @@ export interface ApiDeps {
    * receber avisos é o que a página remota já faz pelo SSE, então não há recurso novo em HABBLAUD_REMOTE_ALLOW.
    */
   push?: (req: IncomingMessage, res: ServerResponse, url: URL, allowed: boolean) => boolean;
+  /** Vectra Command Center integrations (/api/integrations/*): Antigravity, Hermes, OpenCode. */
+  integrations?: (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
 }
 
 /** GET /api/agents/:id/terminal (ids nunca contêm '/'). */
@@ -533,6 +535,13 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         sendJson(res, 403, { error: denied(req, tr('eventos de agentes externos só são aceitos pelo próprio computador (http://localhost ou http://127.0.0.1)')) });
       } else handleExternalEvent(req, res, deps.externalLive).catch((err) => fail(res, err));
       return true;
+    }
+    if (path.startsWith('/api/integrations/') && deps.integrations) {
+      if (!trusted(req)) {
+        sendJson(res, 403, { error: denied(req, tr('acesso negado')) });
+        return true;
+      }
+      if (deps.integrations(req, res, path)) return true;
     }
     if (path === '/api/spawn' || path.startsWith('/api/spawn/')) {
       // Abre uma sessão nova no app do Claude: roda código no computador, então a mesma trava das mensagens.

@@ -11791,3 +11791,106 @@ html.is-replay #world {
   width: 10px;
   height: 10px;
 }
+
+/* Vectra Command Center Panel */
+.vectra-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(10, 12, 18, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+.vectra-backdrop[hidden] { display: none; }
+.vectra-dialog {
+  width: min(860px, 100%);
+  max-height: 90vh;
+  background: #171a24;
+  border: 2px solid #3c4663;
+  color: #e6ecff;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
+}
+.vectra-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: #1f2433;
+  border-bottom: 1px solid #313a52;
+}
+.vectra-title { font-weight: 700; font-size: 13px; letter-spacing: 0.4px; }
+.vectra-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.vectra-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.vectra-tool-card, .vectra-session-card {
+  background: #11141c;
+  border: 1px solid #2b3247;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.vectra-tool-head, .vectra-session-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.vectra-badge, .vectra-status {
+  font-size: 10px;
+  padding: 2px 6px;
+  border: 1px solid #3c4663;
+  text-transform: uppercase;
+}
+.vectra-badge.is-live, .vectra-status.is-working { border-color: #4caf50; color: #8be78b; }
+.vectra-badge.is-passive { border-color: #e8c547; color: #f5dc7f; }
+.vectra-badge.is-offline, .vectra-status.is-error { border-color: #e06c75; color: #f29ca3; }
+.vectra-tool-meta, .vectra-tool-lim, .vectra-session-cwd, .vectra-session-act, .vectra-session-res {
+  margin-top: 4px;
+  color: #a6b2d1;
+  word-break: break-word;
+}
+.vectra-session-err { margin-top: 4px; color: #f29ca3; }
+.vectra-section-title { margin: 0 0 8px; font-size: 12px; color: #9ec0ff; text-transform: uppercase; }
+.vectra-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.vectra-input {
+  background: #0d1017;
+  border: 1px solid #313a52;
+  color: #e6ecff;
+  padding: 6px 8px;
+  font-size: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.vectra-textarea { resize: vertical; margin-bottom: 8px; }
+.vectra-actions, .vectra-session-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.vectra-inline-input { flex: 1; min-width: 150px; }
+.vectra-primary { background: #2d5aa6; border-color: #4d80d6; color: #fff; }
+.vectra-danger { border-color: #a8424b; color: #f29ca3; }
+.vectra-feedback { font-size: 12px; color: #8be78b; }
+.vectra-feedback.is-error { color: #f29ca3; }
+.vectra-sessions { display: flex; flex-direction: column; gap: 8px; }
+.vectra-audit-row, .vectra-empty { font-size: 11px; color: #8e9aba; padding: 2px 0; }

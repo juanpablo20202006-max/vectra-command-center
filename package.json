@@ -47,7 +47,9 @@
     "service:status": "tsx scripts/service-install.ts status",
     "remote:setup": "tsx scripts/remote-setup.ts",
     "remote:mdns": "tsx scripts/remote-mdns.ts",
-    "release": "tsx scripts/release.ts"
+    "release": "tsx scripts/release.ts",
+    "vectra:doctor": "tsx scripts/vectra-doctor.mjs",
+    "vectra:hooks:install": "node scripts/vectra-install-hooks.mjs"
   },
   "devDependencies": {
     "@fontsource/pixelify-sans": "^5.3.0",
