@@ -6,6 +6,7 @@ import { roomTheme } from '../art';
 import { createAvatarPlaceholder, updateAvatar } from './avatar';
 import { CharacterEditor } from './character-editor';
 import { MessageComposer } from './composer';
+import { isVectraManagedAgent, VectraChatSection } from './vectra-chat';
 import type { UiComponent, UiContext } from './context';
 import { copyText, h, iconButton, KeyedList, setAttr, setHidden, setStyleVar, setText, setTitle, setVariant } from './dom';
 import {
@@ -239,6 +240,7 @@ class AgentView {
   /** Mandar mensagem ao agente principal pelo Habblaud (plugin habblaud-mensagens). */
   private composer: MessageComposer;
   private msgSec: ReturnType<typeof section>;
+  private vectraChat: VectraChatSection;
   /** Pergunta de fim de turno com os botões de resposta (ui/reply.ts), acima da caixa de mensagem. */
   private reply: ReplyCard;
   private tasksSec: ReturnType<typeof section>;
@@ -370,6 +372,7 @@ class AgentView {
     this.msgSec = section(tr('Mandar mensagem'), this.reply.el, this.composer.el);
     // No celular a caixa fica presa no rodapé da gaveta enquanto a conversa rola (styles.css, .ui-sec--msg).
     this.msgSec.el.classList.add('ui-sec--msg');
+    this.vectraChat = new VectraChatSection(ctx);
     this.social = new SocialSection(ctx);
     this.perm = new PermissionCard(ctx);
 
@@ -438,6 +441,7 @@ class AgentView {
       this.shellsSec.el,
       nowSec.el,
       this.msgSec.el,
+      this.vectraChat.el,
       this.social.el,
       this.tasksSec.el,
       this.teamSec.el,
@@ -650,10 +654,11 @@ class AgentView {
     setHidden(this.actDetails, !detail);
     setText(this.actDetail, detail);
 
-    // Mandar mensagem: só para principais presentes (com o recurso ligado e a página local; sem o plugin, a dica).
-    setHidden(this.msgSec.el, this.composer.render(live, this.id) === 'off');
+    // Mandar mensagem: para agentes Vectra (Superagentes, Antigravity, Hermes, OpenCode, Civica) usa VectraChatSection (móvel + Tailscale).
+    const vectraHandled = this.vectraChat.render(live);
+    setHidden(this.msgSec.el, vectraHandled || isVectraManagedAgent(live) || this.composer.render(live, this.id) === 'off');
     // Depois da caixa: os botões só valem quando ela está pronta para mandar.
-    this.reply.render(live ? a : undefined);
+    this.reply.render(live && !vectraHandled ? a : undefined);
 
     // Vida social (personalidade, carteira, rodas): só de quem está no escritório.
     if (live) this.social.render(a.id, now);

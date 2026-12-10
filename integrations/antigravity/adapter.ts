@@ -416,7 +416,7 @@ export class AntigravityAdapter implements ToolAdapter {
     }
 
     const sessionId = `agy-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json'];
+    const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '-p='];
     if (opts.model && /^[A-Za-z0-9._:/-]+$/.test(opts.model)) {
       args.push('--model', opts.model);
     }
@@ -479,9 +479,9 @@ export class AntigravityAdapter implements ToolAdapter {
       this.opts.onUpdate?.();
     });
 
-    // Send initial user message in stream-json NDJSON format
+    // Send initial user message in agy stream-json NDJSON format
     const initMsg = JSON.stringify({
-      type: 'user',
+      event: 'user',
       message: { role: 'user', content: [{ type: 'text', text: promptCheck.value }] },
     });
     child.stdin.write(`${initMsg}\n`);
@@ -496,24 +496,71 @@ export class AntigravityAdapter implements ToolAdapter {
     proc.lastEventAt = now;
     try {
       const ev = JSON.parse(line) as Record<string, unknown>;
-      const type = typeof ev.type === 'string' ? ev.type : '';
-      if (type === 'result' || type === 'assistant') {
-        const text =
-          typeof ev.result === 'string'
-            ? ev.result
-            : typeof ev.text === 'string'
-              ? ev.text
-              : JSON.stringify(ev).slice(0, 200);
-        proc.resultSummary = text.slice(0, 300);
-        proc.status = type === 'result' ? 'idle' : 'working';
-        proc.activities.push({
-          id: `${proc.sessionId}:${now}:${proc.activities.length}`,
-          at: now,
-          kind: type === 'result' ? 'done' : 'respond',
-          text: text.slice(0, 46),
-          detail: text.slice(0, 300),
-        });
-      } else if (type === 'error') {
+      const eventName = typeof ev.event === 'string' ? ev.event : typeof ev.type === 'string' ? ev.type : '';
+
+      if (eventName === 'init') {
+        proc.status = 'working';
+      } else if (eventName === 'step_update' && ev.step_update && typeof ev.step_update === 'object') {
+        const su = ev.step_update as Record<string, unknown>;
+        const stepType = typeof su.step_type === 'string' ? su.step_type : '';
+        const textDelta = typeof su.text_delta === 'string' ? su.text_delta : '';
+        const state = typeof su.state === 'string' ? su.state : '';
+        if (stepType === 'agent_response' && textDelta.trim()) {
+          const clean = textDelta.trim();
+          proc.resultSummary = clean.slice(0, 600);
+          proc.activities.push({
+            id: `${proc.sessionId}:${now}:${proc.activities.length}`,
+            at: now,
+            kind: 'respond',
+            text: clean.slice(0, 46),
+            detail: clean.slice(0, 1000),
+          });
+        } else if (stepType && stepType !== 'user_input' && state === 'RUNNING') {
+          proc.activities.push({
+            id: `${proc.sessionId}:${now}:${proc.activities.length}`,
+            at: now,
+            kind: 'other',
+            text: `Paso: ${stepType}`,
+          });
+        }
+      } else if (eventName === 'result') {
+        const resObj = ev.result && typeof ev.result === 'object' ? (ev.result as Record<string, unknown>) : ev;
+        const status = typeof resObj.status === 'string' ? resObj.status : '';
+        const errText = typeof resObj.error === 'string' ? resObj.error : '';
+        const respText =
+          typeof resObj.response === 'string'
+            ? resObj.response.trim()
+            : typeof resObj.result === 'string'
+              ? resObj.result.trim()
+              : '';
+        if (status === 'ERROR' || errText) {
+          proc.status = 'error';
+          proc.lastError = (errText || 'Antigravity error').slice(0, 400);
+          proc.activities.push({
+            id: `${proc.sessionId}:${now}:${proc.activities.length}`,
+            at: now,
+            kind: 'error',
+            text: proc.lastError.slice(0, 46),
+            detail: proc.lastError,
+            error: true,
+          });
+        } else {
+          proc.status = 'idle';
+          if (respText) {
+            proc.resultSummary = respText.slice(0, 1000);
+            const last = proc.activities[proc.activities.length - 1];
+            if (!last || last.detail !== respText.slice(0, 1000)) {
+              proc.activities.push({
+                id: `${proc.sessionId}:${now}:${proc.activities.length}`,
+                at: now,
+                kind: 'done',
+                text: respText.slice(0, 46),
+                detail: respText.slice(0, 1000),
+              });
+            }
+          }
+        }
+      } else if (eventName === 'error') {
         proc.status = 'error';
         proc.lastError = typeof ev.error === 'string' ? ev.error.slice(0, 300) : line.slice(0, 300);
         proc.activities.push({
@@ -548,7 +595,7 @@ export class AntigravityAdapter implements ToolAdapter {
     if (!promptCheck.ok) return { ok: false, error: promptCheck.error };
 
     const msg = JSON.stringify({
-      type: 'user',
+      event: 'user',
       message: { role: 'user', content: [{ type: 'text', text: promptCheck.value }] },
     });
     proc.child.stdin.write(`${msg}\n`);

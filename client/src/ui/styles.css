@@ -11910,3 +11910,45 @@ html.is-replay #world {
 }
 .vectra-view { display: flex; flex-direction: column; gap: 14px; }
 .vectra-view[hidden] { display: none; }
+
+/* Vectra Mobile Chat & Touch Controls */
+.vectra-drawer-sec { display: flex; flex-direction: column; gap: 8px; }
+.vectra-drawer-sec[hidden] { display: none; }
+.vectra-drawer-label { font-size: 12px; color: #a6b2d1; margin-bottom: 4px; }
+.vectra-readonly-box {
+  background: #1a1520;
+  border: 1px solid #4c3b63;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vectra-chat-box { display: flex; flex-direction: column; gap: 8px; }
+.vectra-chat-box[hidden], .vectra-readonly-box[hidden], .vectra-drawer-launch[hidden] { display: none; }
+.vectra-chat-log {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #0d1017;
+  border: 1px solid #2b3247;
+  padding: 8px;
+}
+.vectra-chat-msg {
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.vectra-chat-msg.is-user { background: #1c2d4f; border-left: 3px solid #4da6ff; }
+.vectra-chat-msg.is-agent { background: #14221c; border-left: 3px solid #5ab0a0; }
+.vectra-chat-msg.is-error { background: #2b1418; border-left: 3px solid #e06c75; color: #f29ca3; }
+.vectra-chat-who { font-size: 10px; text-transform: uppercase; color: #8e9aba; margin-bottom: 2px; }
+.vectra-chat-text { white-space: pre-wrap; }
+@media (max-width: 720px) {
+  .vectra-touch-btn { min-height: 44px; padding: 8px 14px; font-size: 13px; }
+  .vectra-dialog { max-height: 94vh; }
+  .vectra-chat-log { max-height: 40vh; }
+}
