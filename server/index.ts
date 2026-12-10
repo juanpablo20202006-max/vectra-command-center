@@ -144,9 +144,21 @@ const accounts = new AccountsService({
   usageDir: config.usageDir,
   onChange: () => late.office?.markDirty(),
 });
+const studioDir = join(config.dataDir, 'creative-studio');
+const civicaDir = join(process.env.USERPROFILE || config.home, 'civica');
+const normPath = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p).replace(/[\\/]+$/, '');
+
 const office = new Office({
   names,
-  roomAlias: (path) => roomAliases.get(path),
+  roomAlias: (path) => {
+    const custom = roomAliases.get(path);
+    if (custom) return custom;
+    const np = normPath(path);
+    if (np === normPath(studioDir)) return 'DIRECCIÓN CREATIVA';
+    if (np === normPath(civicaDir)) return 'CIVICA';
+    if (np === normPath(config.rootDir)) return 'SUPERAGENTES';
+    return undefined;
+  },
   roomTitles: config.roomTitles,
   version: config.version,
   // No modo dev o Vite serve o cliente direto do código-fonte: não há build para comparar.
@@ -157,7 +169,13 @@ const office = new Office({
   accountName: (id) => accounts.find(id)?.detected.name,
   terminal: config.terminal,
   permissions: () => late.permissions?.snapshot() ?? new Map(),
-  messages: config.messages ? () => late.messages?.reachable() ?? new Set() : undefined,
+  messages: config.messages
+    ? () => {
+        const set = new Set(late.messages?.reachable() ?? []);
+        for (const id of integrations.getControllableOfficeIds()) set.add(id);
+        return set;
+      }
+    : undefined,
   ptys: () => (late.ptys ? { status: late.ptys.status(), list: late.ptys.list() } : { status: { enabled: false, reason: late.ptyOff ?? tr('desligado') }, list: [] }),
   updates: () => updates.status(),
   world: () => world?.meta() ?? { enabled: false, configured: false, state: 'off' },
@@ -215,6 +233,34 @@ const creativeDirector = new CreativeDirectorService({
   integrations,
 });
 creativeDirector.syncOfficePresence();
+
+// Ensure SUPERAGENTES and CIVICA rooms are always present in the Hub Layout
+const [hubAcc] = accounts.setProviderAccounts('external', [
+  { dir: config.rootDir, detected: { id: 'vectra-hub', configDir: config.rootDir, short: 'V', name: 'Vectra Hub', color: '#4da6ff' } },
+]);
+office.addMain({
+  id: 'vectra:superagentes-hub',
+  provider: 'external',
+  account: hubAcc.id,
+  sessionId: 'superagentes-hub',
+  cwd: config.rootDir,
+  role: 'Coordinador Superagentes',
+  startedAt,
+  status: 'idle',
+});
+const civicaProject = vectraProjects.get('civica');
+if (civicaProject) {
+  office.addMain({
+    id: 'vectra:civica-hub',
+    provider: 'external',
+    account: hubAcc.id,
+    sessionId: 'civica-hub',
+    cwd: civicaProject.path,
+    role: 'Proyecto Civica',
+    startedAt,
+    status: 'idle',
+  });
+}
 // Chave local do hook do Codex (codex/key.ts), só com o Codex no escritório: a prova das chamadas do hook que não vêm
 // pelo loopback (no Docker, todas). Fora do Docker, ~/.habblaud/codex-hook.key (a pasta do codex-hook.json que o hook lê),
 // criada se faltar, depois da migração do ~/.codetown lá em cima; no Docker, só lida do arquivo que o docker:up monta

@@ -33,6 +33,7 @@ export class IntegrationManager {
   private readonly adapters: Map<IntegrationTool, ToolAdapter>;
   private readonly bridge: IntegrationOfficeBridge;
   private readonly pollMs: number;
+  private readonly controllableOfficeIds = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private syncing = false;
 
@@ -90,9 +91,17 @@ export class IntegrationManager {
       this.bridge.syncSessions('antigravity', this.antigravity.getDataDir(), agySessions);
       this.bridge.syncSessions('hermes', this.hermes.getDataDir(), hermesSessions);
       this.bridge.syncSessions('opencode', this.opencode.getDataDir(), ocSessions);
+      this.controllableOfficeIds.clear();
+      for (const s of [...agySessions, ...hermesSessions, ...ocSessions]) {
+        if (s.controllable) this.controllableOfficeIds.add(s.id);
+      }
     } finally {
       this.syncing = false;
     }
+  }
+
+  getControllableOfficeIds(): ReadonlySet<string> {
+    return this.controllableOfficeIds;
   }
 
   async getStatusSnapshot(): Promise<ToolStatusSnapshot[]> {

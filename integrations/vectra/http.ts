@@ -1,4 +1,6 @@
+import { createReadStream, existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { basename, join } from 'node:path';
 import { HttpError, readJson, sendJson } from '../../server/http/app';
 import type { RemoteFeature } from '../../server/http/remote';
 import type { CreativeDirectorService } from '../creative/director';
@@ -7,7 +9,8 @@ import type { IntegrationTool } from '../shared/types';
 import type { VideoEngineAdapter } from '../video-engine/adapter';
 
 const PROJECT_ITEM = /^\/api\/vectra\/projects\/([^/]+)$/;
-const CREATIVE_ACTION = /^\/api\/vectra\/creative\/([^/]+)\/(conceptualize|produce|evaluate|decide|render)$/;
+const CREATIVE_ACTION = /^\/api\/vectra\/creative\/([^/]+)\/(conceptualize|produce|evaluate|decide|render|voice|full-produce)$/;
+const CREATIVE_ARTIFACT = /^\/api\/vectra\/creative\/([^/]+)\/artifact\/([^/]+)$/;
 const TOOLS: ReadonlySet<string> = new Set(['antigravity', 'hermes', 'opencode']);
 
 export interface VectraRoutesDeps {
@@ -134,6 +137,33 @@ export function createVectraRoutes(deps: VectraRoutesDeps) {
       return true;
     }
 
+    const artMatch = CREATIVE_ARTIFACT.exec(path);
+    if (artMatch && method === 'GET') {
+      const id = decodeURIComponent(artMatch[1]);
+      const name = basename(decodeURIComponent(artMatch[2]));
+      const prod = deps.creative.get(id);
+      if (!prod) {
+        sendJson(res, 404, { error: 'Producción no encontrada' });
+        return true;
+      }
+      const candidates = [join(prod.workDir, 'resultados', name), join(prod.workDir, 'voz', name)];
+      const file = candidates.find((p) => existsSync(p));
+      if (!file) {
+        sendJson(res, 404, { error: 'Archivo no encontrado' });
+        return true;
+      }
+      const ext = name.split('.').pop()?.toLowerCase();
+      const mime =
+        ext === 'mp4' ? 'video/mp4'
+        : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg'
+        : ext === 'wav' ? 'audio/wav'
+        : ext === 'json' ? 'application/json'
+        : 'application/octet-stream';
+      res.writeHead(200, { 'Content-Type': mime });
+      createReadStream(file).pipe(res);
+      return true;
+    }
+
     const actMatch = CREATIVE_ACTION.exec(path);
     if (actMatch) {
       if (method !== 'POST') {
@@ -194,7 +224,29 @@ export function createVectraRoutes(deps: VectraRoutesDeps) {
               b.step === 'comprobar' || b.step === 'gancho' || b.step === 'video'
                 ? b.step
                 : 'comprobar';
-            const r = await deps.videoEngine.runRenderStep(prod.workDir, step);
+            const quality = b.quality === 'final' ? 'final' : 'previa';
+            const r = await deps.videoEngine.runRenderStep(prod.workDir, step, quality);
+            return sendJson(res, r.ok ? 200 : 400, r);
+          }
+          if (action === 'voice') {
+            const r = await deps.creative.generateVoice(id, {
+              voiceId: typeof b.voiceId === 'string' ? b.voiceId : undefined,
+              model: typeof b.model === 'string' ? b.model : undefined,
+            });
+            return sendJson(res, r.ok ? 200 : 400, r);
+          }
+          if (action === 'full-produce') {
+            const delegateTo =
+              typeof b.delegateTo === 'string' && TOOLS.has(b.delegateTo)
+                ? (b.delegateTo as IntegrationTool)
+                : undefined;
+            const quality = b.quality === 'final' ? 'final' : 'previa';
+            const r = await deps.creative.produceFull(id, {
+              quality,
+              voiceId: typeof b.voiceId === 'string' ? b.voiceId : undefined,
+              model: typeof b.model === 'string' ? b.model : undefined,
+              delegateTo,
+            });
             return sendJson(res, r.ok ? 200 : 400, r);
           }
         })

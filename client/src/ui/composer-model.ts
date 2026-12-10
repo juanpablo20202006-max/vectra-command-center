@@ -30,9 +30,27 @@ export interface ComposerEnv {
 
 export function composerMode(agent: AgentInfo | undefined, env: ComposerEnv): ComposerMode {
   if (env.replaying) return { kind: 'off', text: tr('Sem mensagens no timelapse: o escritório mostrado é o de outro momento') };
-  if (agent?.kind === 'sub') return { kind: 'off', text: tr('Subagentes não recebem mensagens: escreva para o agente principal') };
+  if (agent?.kind === 'sub') {
+    return { kind: 'off', text: tr('Subagentes não recebem mensagens: escreva para o agente principal') };
+  }
   if (!agent || agent.status === 'offline' || agent.status === 'done') return { kind: 'off', text: tr('Sessão encerrada') };
   if (agent.provider === 'grok') return { kind: 'off', text: tr('O Grok Build não recebe mensagens pelo escritório: escreva no terminal do grok') };
+  if (agent.provider === 'hermes') {
+    return { kind: 'hint', text: 'Hermes ejecuta tareas one-shot desde Vectra; inicia una nueva tarea para continuar con el contexto.' };
+  }
+  if (agent.provider === 'antigravity' || agent.provider === 'opencode') {
+    if (!env.enabled) return { kind: 'off', text: 'Mensajería desactivada en el servidor.' };
+    if (!env.local) return { kind: 'off', text: 'Sin permiso remoto para enviar instrucciones (habilita messages en HABBLAUD_REMOTE_ALLOW).' };
+    if (!agent.canMessage) {
+      return {
+        kind: 'hint',
+        text: agent.provider === 'antigravity'
+          ? 'Sesión externa de Antigravity (solo observación). Inicia la sesión desde Vectra para enviar seguimiento.'
+          : 'Sesión de OpenCode en modo solo lectura.',
+      };
+    }
+    return { kind: 'ready' };
+  }
   const codex = agent.provider === 'codex';
   if (!env.enabled) return { kind: 'off', text: codex ? tr('Para responder, use o Codex') : tr('Para responder, use o terminal do Claude Code') };
   if (!env.local) return { kind: 'off', text: tr('Para mandar mensagens por aqui, abra o Habblaud por http://localhost (ou 127.0.0.1)') };

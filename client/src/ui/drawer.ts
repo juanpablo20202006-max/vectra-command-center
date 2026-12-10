@@ -732,6 +732,12 @@ class AgentView {
   }
 
   private renderTerminalButton(live: boolean, provider = providerOf(this.last)): void {
+    const isVectraNative = provider === 'antigravity' || provider === 'hermes' || provider === 'opencode' || provider === 'external';
+    setHidden(this.termBtn, isVectraNative);
+    if (isVectraNative) {
+      setHidden(this.termWhy, true);
+      return;
+    }
     const router = this.ctx.terminals;
     const available = (router ? router.available : !!this.ctx.store.snapshot?.meta.terminal) && access().terminal;
     const open = (router ? router.openAgentId : this.terminal.agentId) === this.id;

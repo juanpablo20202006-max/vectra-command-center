@@ -218,7 +218,7 @@ export class MessageComposer {
     this.mode = mode;
     const ready = mode.kind === 'ready';
     const term = this.variant === 'terminal';
-    this.provider = agent?.provider === 'codex' ? 'codex' : 'claude';
+    this.provider = agent?.provider ?? 'claude';
 
     // Troca de agente (ou a caixa passou a valer/deixou de valer): o conteúdo vem do rascunho guardado.
     const shown = `${key}|${ready}`;
@@ -538,6 +538,33 @@ export class MessageComposer {
     if (this.mode.kind !== 'ready' || !canSend(raw, files.length) || this.states.get(agentId)?.phase === 'sending') return;
     this.providers.set(agentId, this.provider);
     this.setState(agentId, { phase: 'sending', at: Date.now() });
+
+    if (this.provider === 'antigravity' || this.provider === 'opencode' || this.provider === 'hermes') {
+      try {
+        const res = await fetch(`/api/integrations/sessions/${encodeURIComponent(agentId)}/instruction`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tool: this.provider, prompt: messageText(raw) }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) {
+          this.setState(agentId, { phase: 'rejected', error: data.error || `HTTP ${res.status}`, at: Date.now() });
+          return;
+        }
+        if ((this.drafts.get(agentId) ?? '') === raw) {
+          this.drafts.delete(agentId);
+          if (this.agentId === agentId && this.box.value === raw) {
+            this.box.value = '';
+            this.resize();
+          }
+        }
+        this.setState(agentId, { phase: 'delivered', at: Date.now() });
+      } catch {
+        this.setState(agentId, { phase: 'rejected', error: OFFLINE_ERROR, at: Date.now() });
+      }
+      return;
+    }
+
     let r: { message: OutboxMessage } | { error: string };
     try {
       // Os anexos vão antes, um por vez; a mensagem leva os ids. Um que falhe e nada é mandado.

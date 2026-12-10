@@ -383,6 +383,67 @@ export class CreativeDirectorService {
     return { ok: true, production: prod };
   }
 
+  /** Stage 5b: Generar narración con ElevenLabs (voz.py --api) */
+  async generateVoice(
+    id: string,
+    opts?: { voiceId?: string; model?: string },
+  ): Promise<{ ok: boolean; error?: string; production?: CreativeProduction }> {
+    const prod = this.get(id);
+    if (!prod) return { ok: false, error: 'Producción no encontrada' };
+    this.syncOfficePresence(`Generando voz ElevenLabs: ${prod.title}`);
+    const vRes = await this.deps.videoEngine.generateVoice(prod.workDir, opts);
+    prod.tasks.push({
+      id: `task-voice-${Date.now()}`,
+      label: 'Generar narración y timeline con ElevenLabs (voz.py)',
+      tool: 'video-engine',
+      status: vRes.ok ? 'done' : 'error',
+      error: vRes.ok ? undefined : (vRes.stderr || 'Error generando voz con ElevenLabs'),
+    });
+    if (vRes.audioPath && !prod.artifacts.includes(vRes.audioPath)) prod.artifacts.push(vRes.audioPath);
+    if (vRes.timelinePath && !prod.artifacts.includes(vRes.timelinePath)) prod.artifacts.push(vRes.timelinePath);
+    prod.updatedAt = Date.now();
+    this.save();
+    return { ok: vRes.ok, ...(vRes.ok ? {} : { error: vRes.stderr || 'Error generando voz' }), production: prod };
+  }
+
+  /** Stage 6-9: Renderizar escenas con Playwright/Chrome y mezclar con FFmpeg/mezcla.py */
+  async renderVideo(
+    id: string,
+    quality: 'previa' | 'final' = 'previa',
+  ): Promise<{ ok: boolean; error?: string; production?: CreativeProduction }> {
+    const prod = this.get(id);
+    if (!prod) return { ok: false, error: 'Producción no encontrada' };
+    this.syncOfficePresence(`Renderizando video (${quality}): ${prod.title}`);
+    const rRes = await this.deps.videoEngine.runRenderStep(prod.workDir, 'video', quality);
+    prod.tasks.push({
+      id: `task-render-${Date.now()}`,
+      label: `Renderizar video (${quality}) con Playwright + FFmpeg`,
+      tool: 'video-engine',
+      status: rRes.ok ? 'done' : 'error',
+      error: rRes.ok ? undefined : (rRes.stderr || 'Error en render.mjs'),
+    });
+    for (const a of rRes.artifacts) {
+      if (!prod.artifacts.includes(a)) prod.artifacts.push(a);
+    }
+    prod.updatedAt = Date.now();
+    this.save();
+    return { ok: rRes.ok, ...(rRes.ok ? {} : { error: rRes.stderr || 'Error renderizando video' }), production: prod };
+  }
+
+  /** Flujo completo: ZIP + scaffold -> ElevenLabs voz.py -> render.mjs + mezcla.py -> evaluación */
+  async produceFull(
+    id: string,
+    opts?: { quality?: 'previa' | 'final'; voiceId?: string; model?: string; delegateTo?: IntegrationTool },
+  ): Promise<{ ok: boolean; error?: string; production?: CreativeProduction }> {
+    const s1 = await this.startProduction(id, { delegateTo: opts?.delegateTo });
+    if (!s1.ok) return s1;
+    const s2 = await this.generateVoice(id, { voiceId: opts?.voiceId, model: opts?.model });
+    if (!s2.ok) return s2;
+    const s3 = await this.renderVideo(id, opts?.quality ?? 'previa');
+    if (!s3.ok) return s3;
+    return this.evaluate(id);
+  }
+
   /** Stage 4 & 5: Supervisión y Revisión frente al brief */
   async evaluate(id: string): Promise<{ ok: true; production: CreativeProduction } | { ok: false; error: string }> {
     const prod = this.get(id);

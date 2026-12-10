@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { findBinary } from '../shared/binary';
+import { findBinary, userHomeDir } from '../shared/binary';
 
 export const DEFAULT_VIDEO_ZIP_PATH =
   'C:\\Users\\JUAN PABLO\\AppData\\Local\\Packages\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\\LocalState\\sessions\\9DD7115970AAC8F4C43D76BD3DA2D7035D01763F\\transfers\\2026-49\\videos-explicativos-claude.zip';
@@ -16,7 +16,17 @@ export interface VideoEngineDepsStatus {
   ffmpegOk: boolean;
   chromeOk: boolean;
   playwrightOk: boolean;
+  elevenLabsConfigured: boolean;
+  elevenLabsSource: 'env' | 'viegas-env' | 'none';
   missing: string[];
+}
+
+export interface VoiceGenResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  audioPath?: string;
+  timelinePath?: string;
 }
 
 export interface VideoRenderResult {
@@ -104,9 +114,28 @@ export class VideoEngineAdapter {
     };
   }
 
+  checkElevenLabsStatus(): { configured: boolean; source: 'env' | 'viegas-env' | 'none' } {
+    if (process.env.ELEVENLABS_API_KEY?.trim()) {
+      return { configured: true, source: 'env' };
+    }
+    const viegasEnv = join(userHomeDir(), '.viegas', 'elevenlabs.env');
+    if (existsSync(viegasEnv)) {
+      try {
+        const txt = readFileSync(viegasEnv, 'utf8');
+        if (/ELEVENLABS_API_KEY\s*=\s*\S+/i.test(txt)) {
+          return { configured: true, source: 'viegas-env' };
+        }
+      } catch {
+        // Ignore read error
+      }
+    }
+    return { configured: false, source: 'none' };
+  }
+
   async checkStatus(): Promise<VideoEngineDepsStatus> {
     const zipExists = existsSync(this.zipPath);
     const installed = this.isInstalled();
+    const eleven = this.checkElevenLabsStatus();
     const [pythonBin, ffmpegBin, chromeBin] = await Promise.all([
       findBinary(['python', 'python3']),
       findBinary(['ffmpeg']),
@@ -119,7 +148,7 @@ export class VideoEngineAdapter {
         ],
       ),
     ]);
-    const home = process.env.USERPROFILE || process.env.HOME || '';
+    const home = userHomeDir();
     const playwrightOk =
       existsSync(join(this.engineDir, 'node_modules', 'playwright')) ||
       existsSync(join(home, 'Documents', 'Videos explicativos', 'node_modules', 'playwright')) ||
@@ -143,6 +172,8 @@ export class VideoEngineAdapter {
       ffmpegOk: Boolean(ffmpegBin),
       chromeOk: Boolean(chromeBin),
       playwrightOk,
+      elevenLabsConfigured: eleven.configured,
+      elevenLabsSource: eleven.source,
       missing,
     };
   }
@@ -167,9 +198,18 @@ export class VideoEngineAdapter {
     const tplPath = join(this.engineDir, 'plantillas', 'escena.html');
     if (existsSync(tplPath) && !existsSync(escenaPath)) {
       let tpl = readFileSync(tplPath, 'utf8');
-      if (opts.title) {
-        tpl = tpl.replace(/<title>.*?<\/title>/i, `<title>${opts.title.replace(/[<>]/g, '')}</title>`);
-      }
+      const words = opts.voiceText
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4);
+      const anchor = words[Math.min(2, Math.max(0, words.length - 1))] || 'proyecto';
+      const safeTitle = (opts.title || 'Vectra').replace(/[<>]/g, '').slice(0, 40);
+      tpl = tpl
+        .replace(/<title>.*?<\/title>/i, `<title>${safeTitle}</title>`)
+        .replace(/PALABRA/g, anchor)
+        .replace(/¿Por qué <em>pasa esto<\/em>\?/g, safeTitle)
+        .replace(/DATO CLAVE/g, anchor.toUpperCase())
+        .replace(/PIEZA/g, safeTitle.toUpperCase());
       writeFileSync(escenaPath, tpl, 'utf8');
     }
 
@@ -188,9 +228,42 @@ export class VideoEngineAdapter {
     return { ok: true, files: [vozPath, escenaPath, estiloPath] };
   }
 
+  async generateVoice(
+    projectDir: string,
+    opts?: { voiceId?: string; model?: string; testMode?: boolean },
+  ): Promise<VoiceGenResult> {
+    if (!this.isInstalled()) {
+      return { ok: false, stdout: '', stderr: 'Video engine not installed' };
+    }
+    const pythonBin = await findBinary(['python', 'python3']);
+    if (!pythonBin) {
+      return { ok: false, stdout: '', stderr: 'Python not found' };
+    }
+    const vozScript = join(this.engineDir, 'scripts', 'voz.py');
+    const args = [vozScript, projectDir];
+    if (opts?.testMode) {
+      args.push('--prueba', '--permitir-prueba');
+    } else {
+      args.push('--api');
+      if (opts?.voiceId) args.push('--voz', opts.voiceId);
+      if (opts?.model) args.push('--modelo', opts.model);
+    }
+    const res = await execAsync(pythonBin, args, this.engineDir, 120_000);
+    const audioPath = join(projectDir, 'voz', 'voz.wav');
+    const timelinePath = join(projectDir, 'voz', 'timeline.json');
+    return {
+      ok: res.ok && existsSync(audioPath) && existsSync(timelinePath),
+      stdout: res.stdout.slice(0, 1500),
+      stderr: res.stderr.slice(0, 1500),
+      ...(existsSync(audioPath) ? { audioPath } : {}),
+      ...(existsSync(timelinePath) ? { timelinePath } : {}),
+    };
+  }
+
   async runRenderStep(
     projectDir: string,
     step: 'comprobar' | 'gancho' | 'video',
+    quality: 'previa' | 'final' = 'previa',
   ): Promise<VideoRenderResult> {
     if (!this.isInstalled()) {
       return {
@@ -202,14 +275,18 @@ export class VideoEngineAdapter {
       };
     }
     const renderScript = join(this.engineDir, 'scripts', 'render.mjs');
-    const res = await execAsync(process.execPath, [renderScript, projectDir, step], this.engineDir, 180_000);
+    const args = [renderScript, projectDir, step];
+    if (step === 'video') {
+      args.push('--calidad', quality);
+    }
+    const res = await execAsync(process.execPath, args, this.engineDir, 240_000);
     const outDir = join(projectDir, 'resultados');
     const artifacts = existsSync(outDir)
       ? readdirSync(outDir).map((f) => join(outDir, f))
       : [];
     return {
       ok: res.ok,
-      command: `node render.mjs "${projectDir}" ${step}`,
+      command: `node render.mjs "${projectDir}" ${step}${step === 'video' ? ` --calidad ${quality}` : ''}`,
       stdout: res.stdout.slice(0, 1500),
       stderr: res.stderr.slice(0, 1500),
       artifacts,

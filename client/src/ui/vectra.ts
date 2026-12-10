@@ -62,6 +62,8 @@ interface VideoEngineStatus {
   ffmpegOk: boolean;
   chromeOk: boolean;
   playwrightOk: boolean;
+  elevenLabsConfigured?: boolean;
+  elevenLabsSource?: string;
   missing: string[];
 }
 
@@ -554,7 +556,7 @@ export class VectraPanel {
 
     this.engineStatusEl.append(
       h('div', { class: 'vectra-tool-head' }, h('strong', { text: 'videos-explicativos-claude' }), h('span', { class: `vectra-badge ${st.installed ? 'is-live' : 'is-passive'}`, text: st.installed ? 'LISTO' : 'ZIP DISPONIBLE' })),
-      h('div', { class: 'vectra-tool-meta', text: `Python: ${st.pythonOk ? 'OK' : 'No'} · FFmpeg: ${st.ffmpegOk ? 'OK' : 'No'} · Chrome: ${st.chromeOk ? 'OK' : 'No'} · Playwright: ${st.playwrightOk ? 'OK' : 'No'}` }),
+      h('div', { class: 'vectra-tool-meta', text: `Python: ${st.pythonOk ? 'OK' : 'No'} · FFmpeg: ${st.ffmpegOk ? 'OK' : 'No'} · Chrome: ${st.chromeOk ? 'OK' : 'No'} · Playwright: ${st.playwrightOk ? 'OK' : 'No'} · ElevenLabs: ${st.elevenLabsConfigured ? `OK (${st.elevenLabsSource})` : 'No configurado'}` }),
       st.missing.length ? h('div', { class: 'vectra-tool-lim', text: `Faltantes: ${st.missing.join(', ')}` }) : '',
       h('div', { class: 'vectra-actions' }, installBtn),
     );
@@ -631,6 +633,35 @@ export class VectraPanel {
         },
       });
 
+      const fullBtn = h('button', {
+        class: 'ui-btn vectra-primary',
+        type: 'button',
+        text: 'Generar Video (ElevenLabs + Render)',
+        on: {
+          click: async () => {
+            this.showFeedback(`Generando voz con ElevenLabs y renderizando video para "${p.title}"...`);
+            const delegateTo = this.creativeDelegateSelect.value || undefined;
+            const r = await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/full-produce`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ quality: 'previa', delegateTo }),
+            });
+            const d = (await r.json()) as { ok?: boolean; error?: string };
+            this.showFeedback(d.ok ? `Video generado y listo para revisión: ${p.title}` : (d.error || 'Error en producción audiovisual'), !d.ok);
+            void this.refresh();
+          },
+        },
+      });
+      const mp4 = p.artifacts.find((a) => /\.mp4$/i.test(a));
+      const mp4Name = mp4 ? mp4.split(/[\\/]/).pop() : undefined;
+      const previewLink = mp4Name
+        ? h('a', {
+            class: 'ui-btn',
+            attrs: { href: `/api/vectra/creative/${encodeURIComponent(p.id)}/artifact/${encodeURIComponent(mp4Name)}`, target: '_blank' },
+            text: `Ver ${mp4Name}`,
+          })
+        : '';
+
       this.productionsEl.append(
         h(
           'div',
@@ -639,7 +670,7 @@ export class VectraPanel {
           h('div', { class: 'vectra-session-cwd', text: `Proyecto: ${p.projectId} · Carpeta: ${p.workDir}` }),
           p.concept ? h('div', { class: 'vectra-session-act', text: `Guion (${p.concept.approxDurationSec}s): ${p.concept.voiceScript.slice(0, 140)}...` }) : '',
           p.review ? h('div', { class: 'vectra-session-res', text: `Revisión: ${p.review.findings.join(' | ')}` }) : '',
-          h('div', { class: 'vectra-actions' }, produceBtn, evalBtn, approveBtn, changesBtn),
+          h('div', { class: 'vectra-actions' }, fullBtn, produceBtn, evalBtn, approveBtn, changesBtn, previewLink),
         ),
       );
     }
