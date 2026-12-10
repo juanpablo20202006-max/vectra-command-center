@@ -54,6 +54,7 @@ import { createIntegrationRoutes } from '../integrations/shared/http';
 import { ProjectRegistry } from '../integrations/projects/registry';
 import { VideoEngineAdapter } from '../integrations/video-engine/adapter';
 import { CreativeDirectorService } from '../integrations/creative/director';
+import { GeneralDirectorService } from '../integrations/coordinator/general-director';
 import { createVectraRoutes } from '../integrations/vectra/http';
 import { LifecycleManager } from '../integrations/shared/lifecycle';
 import { createBuildReader, readBuildInfo } from './build';
@@ -145,6 +146,7 @@ const accounts = new AccountsService({
   usageDir: config.usageDir,
   onChange: () => late.office?.markDirty(),
 });
+const generalDir = join(config.dataDir, 'direccion-general');
 const studioDir = join(config.dataDir, 'creative-studio');
 const civicaDir = join(process.env.USERPROFILE || config.home, 'civica');
 const normPath = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p).replace(/[\\/]+$/, '');
@@ -155,6 +157,7 @@ const office = new Office({
     const custom = roomAliases.get(path);
     if (custom) return custom;
     const np = normPath(path);
+    if (np === normPath(generalDir)) return 'DIRECCIÓN GENERAL';
     if (np === normPath(studioDir)) return 'DIRECCIÓN CREATIVA';
     if (np === normPath(civicaDir)) return 'CIVICA';
     if (np === normPath(config.rootDir)) return 'SUPERAGENTES';
@@ -174,6 +177,7 @@ const office = new Office({
     ? () => {
         const set = new Set(late.messages?.reachable() ?? []);
         for (const id of integrations.getControllableOfficeIds()) set.add(id);
+        set.add('vectra:general-director');
         set.add('vectra:creative-director');
         set.add('vectra:civica-hub');
         set.add('vectra:superagentes-hub');
@@ -245,6 +249,17 @@ const creativeDirector = new CreativeDirectorService({
   integrations,
 });
 creativeDirector.syncOfficePresence();
+
+const generalDirector = new GeneralDirectorService({
+  dataDir: config.dataDir,
+  rootDir: config.rootDir,
+  office,
+  accounts,
+  projects: vectraProjects,
+  creative: creativeDirector,
+  integrations,
+});
+generalDirector.start();
 
 // Ensure SUPERAGENTES and CIVICA rooms are always present in the Hub Layout
 const [hubAcc] = accounts.setProviderAccounts('external', [
@@ -621,6 +636,7 @@ const api = createApiHandler({
     projects: vectraProjects,
     videoEngine,
     creative: creativeDirector,
+    coordinator: generalDirector,
     integrations,
     lifecycle,
     vectraRoot: config.rootDir,
@@ -817,6 +833,7 @@ function shutdown(signal: string): void {
   clearInterval(ticker);
   stats.stop();
   agents.stop();
+  generalDirector.stop();
   void integrations.stop();
   accounts.stop();
   hub.stop();

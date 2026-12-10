@@ -121,6 +121,24 @@ export class ProjectRegistry {
       }
     }
 
+    // 3. NeoPOS project if present
+    const neoposDir = join(home, 'NeoPOS');
+    if (existsSync(neoposDir) && !this.projects.some((p) => p.id === 'neopos')) {
+      const git = readGitMeta(neoposDir);
+      this.projects.push({
+        id: 'neopos',
+        name: 'NeoPOS',
+        path: neoposDir,
+        ...git,
+        stack: 'POS & Inventory System',
+        description: 'Local NeoPOS project directory.',
+        allowedTools: ['antigravity', 'hermes', 'opencode'],
+        source: 'discovered',
+        addedAt: Date.now(),
+      });
+      changed = true;
+    }
+
     if (changed) this.save();
   }
 

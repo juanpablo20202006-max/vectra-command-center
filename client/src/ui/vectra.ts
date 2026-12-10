@@ -88,7 +88,7 @@ interface ProductionItem {
   approvalNote?: string;
 }
 
-type VectraTab = 'agents' | 'projects' | 'creative';
+type VectraTab = 'coordinator' | 'agents' | 'projects' | 'creative';
 
 export class VectraPanel {
   readonly el: HTMLElement;
@@ -117,6 +117,10 @@ export class VectraPanel {
   private creativeIdeaInput: HTMLTextAreaElement;
   private creativeDelegateSelect: HTMLSelectElement;
   private productionsEl: HTMLElement;
+  private proposalsEl: HTMLElement;
+  private coordLogEl: HTMLElement;
+  private coordInput: HTMLTextAreaElement;
+  private coordSendBtn: HTMLButtonElement;
   private systemBarEl: HTMLElement;
   private refreshTimer: number | null = null;
 
@@ -137,12 +141,13 @@ export class VectraPanel {
 
     const tabsBar = h('div', { class: 'vectra-tabs' });
     for (const [key, label] of [
+      ['coordinator', 'Dirección General'],
       ['agents', 'Agentes'],
       ['projects', 'Proyectos'],
       ['creative', 'Dirección Creativa'],
     ] as const) {
       const btn = h('button', {
-        class: `ui-btn vectra-tab${key === 'agents' ? ' is-active' : ''}`,
+        class: `ui-btn vectra-tab${key === 'coordinator' ? ' is-active' : ''}`,
         type: 'button',
         text: label,
         on: { click: () => this.switchTab(key) },
@@ -150,6 +155,26 @@ export class VectraPanel {
       this.tabBtns.set(key, btn);
       tabsBar.append(btn);
     }
+    this.activeTab = 'coordinator';
+
+    // --- TAB 0: COORDINATOR (DIRECCIÓN GENERAL) ---
+    this.coordLogEl = h('div', { class: 'vectra-chat-log' });
+    this.coordInput = h('textarea', {
+      class: 'vectra-input vectra-textarea',
+      attrs: { rows: '3', placeholder: 'Ej: "Necesito 5 conceptos de video para NeoPOS" o "Corrige autenticación de Civica"' },
+    }) as HTMLTextAreaElement;
+    this.coordSendBtn = h('button', {
+      class: 'ui-btn vectra-primary vectra-touch-btn',
+      type: 'button',
+      text: 'Enviar a Dirección General',
+      on: { click: () => void this.sendCoordinator() },
+    }) as HTMLButtonElement;
+    const coordView = h(
+      'div',
+      { class: 'vectra-view' },
+      h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Chat Principal · Antigravity Coordinador Central' }), this.coordLogEl, this.coordInput, h('div', { class: 'vectra-actions' }, this.coordSendBtn)),
+    );
+    this.tabViews.set('coordinator', coordView);
 
     this.feedbackEl = h('div', { class: 'vectra-feedback', hidden: true });
     this.systemBarEl = h('div', { class: 'vectra-tool-card' });
@@ -217,7 +242,7 @@ export class VectraPanel {
 
     const agentsView = h(
       'div',
-      { class: 'vectra-view' },
+      { class: 'vectra-view', hidden: true },
       this.toolsEl,
       spawnForm,
       h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Sesiones activas y recientes' }), this.sessionsEl),
@@ -285,6 +310,7 @@ export class VectraPanel {
     });
 
     this.productionsEl = h('div', { class: 'vectra-sessions' });
+    this.proposalsEl = h('div', { class: 'vectra-sessions' });
 
     const creativeView = h(
       'div',
@@ -298,11 +324,12 @@ export class VectraPanel {
         this.creativeIdeaInput,
         h('div', { class: 'vectra-actions' }, briefBtn),
       ),
+      h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Propuestas creativas (Reels / TikTok / Guiones)' }), this.proposalsEl),
       h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Producciones y aprobaciones' }), this.productionsEl),
     );
     this.tabViews.set('creative', creativeView);
 
-    const body = h('div', { class: 'vectra-body' }, this.systemBarEl, this.feedbackEl, agentsView, projectsView, creativeView);
+    const body = h('div', { class: 'vectra-body' }, this.systemBarEl, this.feedbackEl, coordView, agentsView, projectsView, creativeView);
     const dialog = h(
       'div',
       { class: 'vectra-dialog', role: 'dialog', attrs: { 'aria-label': 'Vectra Command Center' } },
@@ -469,14 +496,24 @@ export class VectraPanel {
 
   async refresh(): Promise<void> {
     try {
-      const [statusRes, sessRes, projRes, engRes, prodRes, sysRes] = await Promise.all([
+      const [statusRes, sessRes, projRes, engRes, prodRes, sysRes, coordRes] = await Promise.all([
         fetch('/api/integrations/status'),
         fetch('/api/integrations/sessions'),
         fetch('/api/vectra/projects'),
         fetch('/api/vectra/video-engine/status'),
         fetch('/api/vectra/creative/productions'),
         fetch('/api/vectra/system/status'),
+        fetch('/api/vectra/coordinator/state'),
       ]);
+      if (coordRes.ok) {
+        const cs = (await coordRes.json()) as {
+          messages: Array<{ role: string; text: string; office?: string; agent?: string }>;
+          pendingApprovals: Array<{ id: string; office: string; agent: string; task: string }>;
+          proposals?: Array<{ id: string; title: string; format: string; hook: string; status: string }>;
+        };
+        this.renderCoordinator(cs);
+        this.renderProposals(cs.proposals ?? []);
+      }
       if (sysRes.ok) {
         const sys = (await sysRes.json()) as { mode: string; pid: number; uptimeSec: number; tailscaleIp?: string; remotePort?: number };
         this.renderSystemBar(sys);
@@ -503,6 +540,99 @@ export class VectraPanel {
       }
     } catch {
       // Ignore transient polling errors
+    }
+  }
+
+  private async sendCoordinator(): Promise<void> {
+    const text = this.coordInput.value.trim();
+    if (!text) return;
+    this.coordSendBtn.disabled = true;
+    this.showFeedback('Coordinando instrucción con Antigravity...');
+    try {
+      const res = await fetch('/api/vectra/coordinator/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      const d = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !d.ok) {
+        this.showFeedback(d.error || `HTTP ${res.status}`, true);
+      } else {
+        this.coordInput.value = '';
+        this.showFeedback('Instrucción coordinada.');
+        void this.refresh();
+      }
+    } finally {
+      this.coordSendBtn.disabled = false;
+    }
+  }
+
+  private renderCoordinator(cs: {
+    messages: Array<{ role: string; text: string; office?: string; agent?: string }>;
+    pendingApprovals: Array<{ id: string; office: string; agent: string; task: string }>;
+  }): void {
+    this.coordLogEl.innerHTML = '';
+    for (const m of cs.messages.slice(-20)) {
+      const cls = m.role === 'user' ? 'is-user' : m.role === 'error' ? 'is-error' : 'is-agent';
+      const tag = m.office ? `${m.role} · ${m.office}${m.agent ? ` (${m.agent})` : ''}` : m.role;
+      this.coordLogEl.append(
+        h('div', { class: `vectra-chat-msg ${cls}` }, h('div', { class: 'vectra-chat-who', text: tag }), h('div', { class: 'vectra-chat-text', text: m.text })),
+      );
+    }
+    for (const ap of cs.pendingApprovals ?? []) {
+      const appBtn = h('button', {
+        class: 'ui-btn vectra-primary',
+        type: 'button',
+        text: 'Aprobar',
+        on: {
+          click: async () => {
+            await fetch(`/api/vectra/coordinator/approvals/${encodeURIComponent(ap.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'approve' }) });
+            void this.refresh();
+          },
+        },
+      });
+      const rejBtn = h('button', {
+        class: 'ui-btn vectra-danger',
+        type: 'button',
+        text: 'Rechazar',
+        on: {
+          click: async () => {
+            await fetch(`/api/vectra/coordinator/approvals/${encodeURIComponent(ap.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'reject' }) });
+            void this.refresh();
+          },
+        },
+      });
+      this.coordLogEl.append(
+        h('div', { class: 'vectra-readonly-box' }, h('div', { class: 'vectra-chat-text', text: `Aprobación requerida (${ap.office} · ${ap.agent}): ${ap.task}` }), h('div', { class: 'vectra-actions' }, appBtn, rejBtn)),
+      );
+    }
+    this.coordLogEl.scrollTop = this.coordLogEl.scrollHeight;
+  }
+
+  private renderProposals(items: Array<{ id: string; title: string; format: string; hook: string; status: string }>): void {
+    this.proposalsEl.innerHTML = '';
+    if (!items.length) {
+      this.proposalsEl.append(h('div', { class: 'vectra-empty', text: 'Aún no hay propuestas creativas guardadas.' }));
+      return;
+    }
+    for (const pr of items.slice(0, 12)) {
+      const promoteBtn = h('button', {
+        class: 'ui-btn vectra-primary',
+        type: 'button',
+        text: pr.status === 'in_production' ? 'En producción' : 'Pasar a Producción',
+        on: {
+          click: async () => {
+            const r = await fetch(`/api/vectra/creative/proposals/${encodeURIComponent(pr.id)}/produce`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            const d = (await r.json()) as { ok?: boolean; error?: string };
+            this.showFeedback(d.ok ? `Propuesta enviada a producción: ${pr.title}` : (d.error || 'Error'), !d.ok);
+            void this.refresh();
+          },
+        },
+      }) as HTMLButtonElement;
+      promoteBtn.disabled = pr.status === 'in_production';
+      this.proposalsEl.append(
+        h('div', { class: 'vectra-session-card' }, h('div', { class: 'vectra-session-head' }, h('strong', { text: `[${pr.format.toUpperCase()}] ${pr.title}` }), h('span', { class: 'vectra-status is-working', text: pr.status })), h('div', { class: 'vectra-session-act', text: `Hook: ${pr.hook}` }), h('div', { class: 'vectra-actions' }, promoteBtn)),
+      );
     }
   }
 

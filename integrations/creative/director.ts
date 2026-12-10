@@ -54,6 +54,20 @@ export interface CreativeReview {
   improvements: string[];
 }
 
+export interface CreativeProposal {
+  id: string;
+  title: string;
+  projectId: string;
+  format: 'reel' | 'tiktok' | 'short' | 'explainer';
+  hook: string;
+  concept: string;
+  visualSketch: string;
+  script: string;
+  status: 'proposed' | 'in_production' | 'approved' | 'rejected';
+  productionId?: string;
+  createdAt: number;
+}
+
 export interface CreativeProduction {
   id: string;
   title: string;
@@ -83,29 +97,45 @@ export interface CreativeDirectorDeps {
 
 export class CreativeDirectorService {
   private readonly file: string;
+  private readonly proposalsFile: string;
   private readonly studioDir: string;
   private productions: CreativeProduction[] = [];
+  private proposals: CreativeProposal[] = [];
   private accountId?: string;
   private agentRegistered = false;
 
   constructor(private readonly deps: CreativeDirectorDeps) {
     this.file = join(deps.dataDir, 'vectra-productions.json');
+    this.proposalsFile = join(deps.dataDir, 'vectra-creative-proposals.json');
     this.studioDir = join(deps.dataDir, 'creative-studio');
     mkdirSync(this.studioDir, { recursive: true });
     this.load();
   }
 
   private load(): void {
-    if (!existsSync(this.file)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as unknown;
-      if (Array.isArray(raw)) {
-        this.productions = raw.filter(
-          (p): p is CreativeProduction => Boolean(p && typeof p === 'object' && typeof p.id === 'string'),
-        );
+    if (existsSync(this.file)) {
+      try {
+        const raw = JSON.parse(readFileSync(this.file, 'utf8')) as unknown;
+        if (Array.isArray(raw)) {
+          this.productions = raw.filter(
+            (p): p is CreativeProduction => Boolean(p && typeof p === 'object' && typeof p.id === 'string'),
+          );
+        }
+      } catch {
+        this.productions = [];
       }
-    } catch {
-      this.productions = [];
+    }
+    if (existsSync(this.proposalsFile)) {
+      try {
+        const raw = JSON.parse(readFileSync(this.proposalsFile, 'utf8')) as unknown;
+        if (Array.isArray(raw)) {
+          this.proposals = raw.filter(
+            (p): p is CreativeProposal => Boolean(p && typeof p === 'object' && typeof p.id === 'string'),
+          );
+        }
+      } catch {
+        this.proposals = [];
+      }
     }
   }
 
@@ -113,6 +143,7 @@ export class CreativeDirectorService {
     try {
       mkdirSync(dirname(this.file), { recursive: true });
       writeFileSync(this.file, `${JSON.stringify(this.productions, null, 2)}\n`, 'utf8');
+      writeFileSync(this.proposalsFile, `${JSON.stringify(this.proposals, null, 2)}\n`, 'utf8');
     } catch {
       // Non-fatal
     }
@@ -180,6 +211,72 @@ export class CreativeDirectorService {
         { feed: true },
       );
     }
+  }
+
+  listProposals(): CreativeProposal[] {
+    return [...this.proposals].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  generateProposals(input: {
+    topic: string;
+    count?: number;
+    projectId?: string;
+    format?: CreativeProposal['format'];
+  }): CreativeProposal[] {
+    const count = Math.max(1, Math.min(8, input.count ?? 5));
+    const project = (input.projectId && this.deps.projects.get(input.projectId)) || this.deps.projects.list()[0];
+    const projectId = project?.id || 'general';
+    const subject = input.topic.trim();
+    const formats: CreativeProposal['format'][] = ['reel', 'tiktok', 'short', 'explainer', 'reel'];
+    const angles = [
+      { tag: 'Problema vs Solución', hook: `¿Sigues perdiendo tiempo con ${subject}?`, visual: 'Split-screen animado SVG + métrica de ahorro' },
+      { tag: 'Caso Real en 30s', hook: `Cómo funciona ${subject} en un flujo real`, visual: 'Recorrido paso a paso con tarjetas y anclas X.en()' },
+      { tag: 'Mito vs Realidad', hook: `Lo que nadie te cuenta sobre ${subject}`, visual: 'Tipografía cinética de alto contraste + sellos' },
+      { tag: 'Antes y Después', hook: `Así cambia tu operación con ${subject}`, visual: 'Transición de caos manual a tablero ordenado' },
+      { tag: '3 Beneficios Clave', hook: `3 razones para usar ${subject} hoy`, visual: 'Lista numerada dinámica + cierre con CTA' },
+    ];
+
+    const created: CreativeProposal[] = [];
+    const now = Date.now();
+    for (let i = 0; i < count; i++) {
+      const ang = angles[i % angles.length];
+      const fmt = input.format || formats[i % formats.length];
+      const prop: CreativeProposal = {
+        id: `prop-${now.toString(36)}-${i + 1}-${Math.random().toString(36).slice(2, 5)}`,
+        title: `${subject} · ${ang.tag}`,
+        projectId,
+        format: fmt,
+        hook: ang.hook,
+        concept: `Propuesta ${i + 1} (${fmt.toUpperCase()}): ${ang.tag} enfocado en ${subject}.`,
+        visualSketch: ang.visual,
+        script: `${ang.hook} Con ${subject} automatizas el proceso, reduces errores y mantienes el control total desde un solo lugar. Pruébalo hoy.`,
+        status: 'proposed',
+        createdAt: now + i,
+      };
+      this.proposals.push(prop);
+      created.push(prop);
+    }
+    this.save();
+    this.syncOfficePresence(`Generadas ${created.length} propuestas: ${subject.slice(0, 24)}`);
+    return created;
+  }
+
+  promoteProposalToProduction(proposalId: string): { ok: true; production: CreativeProduction } | { ok: false; error: string } {
+    const prop = this.proposals.find((p) => p.id === proposalId);
+    if (!prop) return { ok: false, error: 'Propuesta creativa no encontrada' };
+    const brief = this.createBrief({
+      title: prop.title,
+      idea: `${prop.concept} | Hook: ${prop.hook} | Visual: ${prop.visualSketch}`,
+      projectId: prop.projectId,
+    });
+    if (!brief.ok) return brief;
+    const conc = this.conceptualize(brief.production.id);
+    if (!conc.ok) return conc;
+    conc.production.concept!.voiceScript = prop.script;
+    prop.status = 'in_production';
+    prop.productionId = conc.production.id;
+    this.save();
+    return { ok: true, production: conc.production };
   }
 
   list(): CreativeProduction[] {

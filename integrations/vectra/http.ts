@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { HttpError, readJson, sendJson } from '../../server/http/app';
 import type { RemoteFeature } from '../../server/http/remote';
 import type { CreativeDirectorService } from '../creative/director';
+import type { GeneralDirectorService } from '../coordinator/general-director';
 import type { ProjectRegistry } from '../projects/registry';
 import type { LifecycleManager } from '../shared/lifecycle';
 import type { IntegrationManager } from '../shared/manager';
@@ -14,12 +15,15 @@ import type { VideoEngineAdapter } from '../video-engine/adapter';
 const PROJECT_ITEM = /^\/api\/vectra\/projects\/([^/]+)$/;
 const CREATIVE_ACTION = /^\/api\/vectra\/creative\/([^/]+)\/(conceptualize|produce|evaluate|decide|render|voice|full-produce)$/;
 const CREATIVE_ARTIFACT = /^\/api\/vectra\/creative\/([^/]+)\/artifact\/([^/]+)$/;
+const PROPOSAL_PRODUCE = /^\/api\/vectra\/creative\/proposals\/([^/]+)\/produce$/;
+const COORD_APPROVAL = /^\/api\/vectra\/coordinator\/approvals\/([^/]+)$/;
 const TOOLS: ReadonlySet<string> = new Set(['antigravity', 'hermes', 'opencode']);
 
 export interface VectraRoutesDeps {
   projects: ProjectRegistry;
   videoEngine: VideoEngineAdapter;
   creative: CreativeDirectorService;
+  coordinator?: GeneralDirectorService;
   integrations?: IntegrationManager;
   lifecycle?: LifecycleManager;
   vectraRoot?: string;
@@ -36,6 +40,111 @@ export function createVectraRoutes(deps: VectraRoutesDeps) {
 
   return (req: IncomingMessage, res: ServerResponse, path: string): boolean => {
     const method = req.method ?? 'GET';
+
+    if (path === '/api/vectra/coordinator/state') {
+      if (method !== 'GET') {
+        res.setHeader('Allow', 'GET');
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return true;
+      }
+      if (!deps.coordinator) {
+        sendJson(res, 503, { error: 'Coordinator unavailable' });
+        return true;
+      }
+      sendJson(res, 200, deps.coordinator.getState());
+      return true;
+    }
+
+    if (path === '/api/vectra/coordinator/message') {
+      if (method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return true;
+      }
+      if (deps.isRemote(req) && !deps.remoteAllows(req, 'messages')) {
+        sendJson(res, 403, { error: 'Remote messages disabled' });
+        return true;
+      }
+      if (!deps.coordinator) {
+        sendJson(res, 503, { error: 'Coordinator unavailable' });
+        return true;
+      }
+      readJson(req)
+        .then(async (body) => {
+          const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+          const text = typeof b.text === 'string' ? b.text : '';
+          const actor = deps.isRemote(req) ? 'remote-mobile' : 'local-ui';
+          const r = await deps.coordinator!.handleUserMessage(text, actor);
+          sendJson(res, r.ok ? 200 : 400, r);
+        })
+        .catch((err) => fail(res, err));
+      return true;
+    }
+
+    const appMatch = COORD_APPROVAL.exec(path);
+    if (appMatch) {
+      if (method !== 'POST') {
+        res.setHeader('Allow', 'POST');
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return true;
+      }
+      if (deps.isRemote(req) && !deps.remoteAllows(req, 'permissions')) {
+        sendJson(res, 403, { error: 'Remote approval requires permissions feature' });
+        return true;
+      }
+      if (!deps.coordinator) {
+        sendJson(res, 503, { error: 'Coordinator unavailable' });
+        return true;
+      }
+      readJson(req)
+        .then(async (body) => {
+          const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+          const decision = b.decision === 'approve' || b.decision === 'reject' ? b.decision : undefined;
+          if (!decision) return sendJson(res, 400, { error: 'Expected decision: approve | reject' });
+          const r = await deps.coordinator!.decideApproval(decodeURIComponent(appMatch[1]), decision);
+          sendJson(res, r.ok ? 200 : 400, r);
+        })
+        .catch((err) => fail(res, err));
+      return true;
+    }
+
+    if (path === '/api/vectra/creative/proposals') {
+      if (method === 'GET') {
+        sendJson(res, 200, { proposals: deps.creative.listProposals() });
+        return true;
+      }
+      if (method === 'POST') {
+        if (deps.isRemote(req) && !deps.remoteAllows(req, 'messages')) {
+          sendJson(res, 403, { error: 'Forbidden' });
+          return true;
+        }
+        readJson(req)
+          .then((body) => {
+            const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+            const topic = typeof b.topic === 'string' ? b.topic.trim() : '';
+            if (!topic) return sendJson(res, 400, { error: 'Topic is required' });
+            const proposals = deps.creative.generateProposals({
+              topic,
+              count: typeof b.count === 'number' ? b.count : 5,
+              projectId: typeof b.projectId === 'string' ? b.projectId : undefined,
+            });
+            sendJson(res, 201, { ok: true, proposals });
+          })
+          .catch((err) => fail(res, err));
+        return true;
+      }
+    }
+
+    const propProdMatch = PROPOSAL_PRODUCE.exec(path);
+    if (propProdMatch && method === 'POST') {
+      if (deps.isRemote(req) && !deps.remoteAllows(req, 'spawn')) {
+        sendJson(res, 403, { error: 'Remote production requires spawn permission' });
+        return true;
+      }
+      const r = deps.creative.promoteProposalToProduction(decodeURIComponent(propProdMatch[1]));
+      sendJson(res, r.ok ? 200 : 400, r);
+      return true;
+    }
 
     if (path === '/api/vectra/system/status') {
       if (method !== 'GET') {

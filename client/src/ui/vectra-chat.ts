@@ -142,13 +142,18 @@ export class VectraChatSection {
 
     const changed = this.activeAgent?.id !== agent.id;
     this.activeAgent = agent;
+    const isGeneral = agent.id === 'vectra:general-director';
     const isHub = agent.id === 'vectra:superagentes-hub' || agent.id === 'vectra:civica-hub';
     setHidden(this.launchBox, !isHub);
 
     if (changed) {
       this.activeSession = undefined;
       this.setStatus('');
-      void this.refreshSession();
+      if (isGeneral) {
+        void this.refreshCoordinator();
+      } else {
+        void this.refreshSession();
+      }
     }
     this.startPolling();
     return true;
@@ -157,8 +162,69 @@ export class VectraChatSection {
   private startPolling(): void {
     if (this.pollTimer !== null) return;
     this.pollTimer = window.setInterval(() => {
-      if (!this.el.hidden && this.activeAgent) void this.refreshSession();
+      if (this.el.hidden || !this.activeAgent) return;
+      if (this.activeAgent.id === 'vectra:general-director') void this.refreshCoordinator();
+      else void this.refreshSession();
     }, 1_800);
+  }
+
+  private async refreshCoordinator(): Promise<void> {
+    try {
+      const res = await fetch('/api/vectra/coordinator/state');
+      if (!res.ok) return;
+      const st = (await res.json()) as {
+        messages: Array<{ id: string; role: string; text: string; office?: string; agent?: string }>;
+        pendingApprovals: Array<{ id: string; office: string; agent: string; task: string }>;
+      };
+      setHidden(this.readonlyNotice, true);
+      setHidden(this.chatBox, false);
+      this.stopBtn.hidden = true;
+      this.inputEl.placeholder = 'Escribe una instrucción para Antigravity (Coordinador Central)';
+      this.messagesEl.innerHTML = '';
+      if (!st.messages.length) {
+        this.messagesEl.append(
+          h('div', { class: 'vectra-chat-msg is-agent' }, h('div', { class: 'vectra-chat-text', text: 'Dirección General lista. Escribe una instrucción para coordinar Dirección Creativa, Civica o Superagentes.' })),
+        );
+      }
+      for (const m of st.messages.slice(-20)) {
+        const cls = m.role === 'user' ? 'is-user' : m.role === 'error' ? 'is-error' : 'is-agent';
+        const tag = m.office ? `${m.role} · ${m.office}${m.agent ? ` (${m.agent})` : ''}` : m.role;
+        this.messagesEl.append(
+          h('div', { class: `vectra-chat-msg ${cls}` }, h('div', { class: 'vectra-chat-who', text: tag }), h('div', { class: 'vectra-chat-text', text: m.text })),
+        );
+      }
+      for (const ap of st.pendingApprovals ?? []) {
+        const appBtn = h('button', {
+          class: 'ui-btn vectra-primary',
+          type: 'button',
+          text: 'Aprobar',
+          on: { click: () => void this.decideCoordinator(ap.id, 'approve') },
+        });
+        const rejBtn = h('button', {
+          class: 'ui-btn vectra-danger',
+          type: 'button',
+          text: 'Rechazar',
+          on: { click: () => void this.decideCoordinator(ap.id, 'reject') },
+        });
+        this.messagesEl.append(
+          h('div', { class: 'vectra-readonly-box' }, h('div', { class: 'vectra-chat-text', text: `Aprobación requerida (${ap.office} · ${ap.agent}): ${ap.task}` }), h('div', { class: 'vectra-actions' }, appBtn, rejBtn)),
+        );
+      }
+      this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    } catch {
+      // Ignore transient errors
+    }
+  }
+
+  private async decideCoordinator(id: string, decision: 'approve' | 'reject'): Promise<void> {
+    const res = await fetch(`/api/vectra/coordinator/approvals/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision }),
+    });
+    const d = (await res.json()) as { ok?: boolean; error?: string };
+    this.setStatus(d.ok ? (decision === 'approve' ? 'Delegación aprobada y en ejecución.' : 'Delegación rechazada.') : (d.error || 'Error'), !d.ok);
+    void this.refreshCoordinator();
   }
 
   private stopPolling(): void {
@@ -298,9 +364,38 @@ export class VectraChatSection {
   }
 
   private async sendPrompt(): Promise<void> {
-    if (this.sending || !this.activeSession) return;
+    if (this.sending) return;
     const text = this.inputEl.value.trim();
     if (!text) return;
+
+    if (this.activeAgent?.id === 'vectra:general-director') {
+      this.sending = true;
+      this.sendBtn.disabled = true;
+      this.setStatus('Coordinando instrucción con Antigravity...');
+      try {
+        const res = await fetch('/api/vectra/coordinator/message', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        const data = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) {
+          this.setStatus(data.error || `Error HTTP ${res.status}`, true);
+        } else {
+          this.inputEl.value = '';
+          this.setStatus('Instrucción procesada por Dirección General.');
+          await this.refreshCoordinator();
+        }
+      } catch (err) {
+        this.setStatus(err instanceof Error ? err.message : 'Error de red', true);
+      } finally {
+        this.sending = false;
+        this.sendBtn.disabled = false;
+      }
+      return;
+    }
+
+    if (!this.activeSession) return;
     this.sending = true;
     this.sendBtn.disabled = true;
     this.setStatus('Enviando instrucción...');
