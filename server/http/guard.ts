@@ -101,10 +101,10 @@ export function isJsonContentType(value: string | undefined): boolean {
   return !!value && /^application\/json\s*(;|$)/i.test(value.trim());
 }
 
-function reject(res: ServerResponse, status: number, message: string): void {
-  const body = `${message}\n`;
+function reject(res: ServerResponse, status: number, message: string, asJson = false): void {
+  const body = asJson ? JSON.stringify({ error: message }) : `${message}\n`;
   res.writeHead(status, {
-    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Type': asJson ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
@@ -138,14 +138,15 @@ export function createRequestGuard(opts: GuardOptions = {}): (req: IncomingMessa
     }
     const method = req.method ?? 'GET';
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+    const path = (req.url ?? '/').split('?')[0];
+    const asJson = path.startsWith('/api/');
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
     if (!originAllowed(origin, host, allowed, opts.looseLoopbackOrigin ?? false)) {
-      reject(res, 403, tr('Origem não permitida.'));
+      reject(res, 403, tr('Origem não permitida.'), asJson);
       return true;
     }
-    const path = (req.url ?? '/').split('?')[0];
-    if (path.startsWith('/api/') && !isJsonContentType(req.headers['content-type'])) {
-      reject(res, 415, tr('Envie o corpo como JSON (Content-Type: application/json).'));
+    if (asJson && !isJsonContentType(req.headers['content-type'])) {
+      reject(res, 415, tr('Envie o corpo como JSON (Content-Type: application/json).'), true);
       return true;
     }
     return false;

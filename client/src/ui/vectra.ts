@@ -554,7 +554,13 @@ export class VectraPanel {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text }),
       });
-      const d = (await res.json()) as { ok?: boolean; error?: string };
+      const raw = await res.text();
+      let d: { ok?: boolean; error?: string } = {};
+      try {
+        d = JSON.parse(raw) as { ok?: boolean; error?: string };
+      } catch {
+        d = { ok: false, error: raw.trim() || `Error HTTP ${res.status}` };
+      }
       if (!res.ok || !d.ok) {
         this.showFeedback(d.error || `HTTP ${res.status}`, true);
       } else {
