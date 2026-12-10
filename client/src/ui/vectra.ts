@@ -44,9 +44,57 @@ interface AuditItem {
   detail?: string;
 }
 
+interface ProjectItem {
+  id: string;
+  name: string;
+  path: string;
+  gitRemote?: string;
+  branch?: string;
+  stack?: string;
+  source: string;
+}
+
+interface VideoEngineStatus {
+  zipExists: boolean;
+  installed: boolean;
+  installDir: string;
+  pythonOk: boolean;
+  ffmpegOk: boolean;
+  chromeOk: boolean;
+  playwrightOk: boolean;
+  missing: string[];
+}
+
+interface ProductionItem {
+  id: string;
+  title: string;
+  idea: string;
+  projectId: string;
+  workDir: string;
+  stage: string;
+  version: number;
+  concept?: {
+    objective: string;
+    audience: string;
+    keyMessage: string;
+    approxDurationSec: number;
+    voiceScript: string;
+  };
+  tasks: Array<{ label: string; tool: string; status: string; error?: string }>;
+  artifacts: string[];
+  review?: { passed: boolean; findings: string[]; improvements: string[] };
+  approvalNote?: string;
+}
+
+type VectraTab = 'agents' | 'projects' | 'creative';
+
 export class VectraPanel {
   readonly el: HTMLElement;
   private open = false;
+  private activeTab: VectraTab = 'agents';
+  private tabBtns = new Map<VectraTab, HTMLButtonElement>();
+  private tabViews = new Map<VectraTab, HTMLElement>();
+
   private toolsEl: HTMLElement;
   private sessionsEl: HTMLElement;
   private auditEl: HTMLElement;
@@ -56,9 +104,21 @@ export class VectraPanel {
   private modelInput: HTMLInputElement;
   private promptInput: HTMLTextAreaElement;
   private feedbackEl: HTMLElement;
+
+  private projectsEl: HTMLElement;
+  private regNameInput: HTMLInputElement;
+  private regPathInput: HTMLInputElement;
+
+  private engineStatusEl: HTMLElement;
+  private creativeProjectSelect: HTMLSelectElement;
+  private creativeTitleInput: HTMLInputElement;
+  private creativeIdeaInput: HTMLTextAreaElement;
+  private creativeDelegateSelect: HTMLSelectElement;
+  private productionsEl: HTMLElement;
+
   private refreshTimer: number | null = null;
 
-  constructor(private readonly ctx: UiContext) {
+  constructor(_ctx: UiContext) {
     const closeBtn = h('button', {
       class: 'ui-btn vectra-close',
       type: 'button',
@@ -69,13 +129,30 @@ export class VectraPanel {
     const header = h(
       'div',
       { class: 'vectra-header' },
-      h('div', { class: 'vectra-title' }, 'VECTRA COMMAND CENTER · Antigravity + Hermes + OpenCode'),
+      h('div', { class: 'vectra-title' }, 'VECTRA COMMAND CENTER'),
       closeBtn,
     );
 
-    this.toolsEl = h('div', { class: 'vectra-tools' });
+    const tabsBar = h('div', { class: 'vectra-tabs' });
+    for (const [key, label] of [
+      ['agents', 'Agentes'],
+      ['projects', 'Proyectos'],
+      ['creative', 'Dirección Creativa'],
+    ] as const) {
+      const btn = h('button', {
+        class: `ui-btn vectra-tab${key === 'agents' ? ' is-active' : ''}`,
+        type: 'button',
+        text: label,
+        on: { click: () => this.switchTab(key) },
+      }) as HTMLButtonElement;
+      this.tabBtns.set(key, btn);
+      tabsBar.append(btn);
+    }
+
     this.feedbackEl = h('div', { class: 'vectra-feedback', hidden: true });
 
+    // --- TAB 1: AGENTS ---
+    this.toolsEl = h('div', { class: 'vectra-tools' });
     this.toolSelect = h('select', { class: 'vectra-input' }) as HTMLSelectElement;
     for (const [val, label] of [
       ['antigravity', 'Google Antigravity (agy)'],
@@ -96,30 +173,30 @@ export class VectraPanel {
 
     this.folderInput = h('input', {
       class: 'vectra-input',
-      attrs: { type: 'text', placeholder: 'Project directory (e.g. C:\\Users\\...\\project)' },
+      attrs: { type: 'text', placeholder: 'Directorio del proyecto (ej. C:\\Users\\...\\civica)' },
     }) as HTMLInputElement;
 
     this.modelInput = h('input', {
       class: 'vectra-input',
-      attrs: { type: 'text', placeholder: 'Optional model override' },
+      attrs: { type: 'text', placeholder: 'Modelo opcional' },
     }) as HTMLInputElement;
 
     this.promptInput = h('textarea', {
       class: 'vectra-input vectra-textarea',
-      attrs: { rows: '3', placeholder: 'Instruction for the agent...' },
+      attrs: { rows: '3', placeholder: 'Instrucción para el agente...' },
     }) as HTMLTextAreaElement;
 
     const launchBtn = h('button', {
       class: 'ui-btn vectra-primary',
       type: 'button',
-      text: 'Launch Agent',
+      text: 'Iniciar agente',
       on: { click: () => void this.launch() },
     });
 
     const spawnForm = h(
       'section',
       { class: 'vectra-section' },
-      h('h3', { class: 'vectra-section-title', text: 'Start Agent Task' }),
+      h('h3', { class: 'vectra-section-title', text: 'Iniciar tarea en proyecto' }),
       h(
         'div',
         { class: 'vectra-form-grid' },
@@ -129,37 +206,127 @@ export class VectraPanel {
         this.modelInput,
       ),
       this.promptInput,
-      h('div', { class: 'vectra-actions' }, launchBtn, this.feedbackEl),
+      h('div', { class: 'vectra-actions' }, launchBtn),
     );
 
     this.sessionsEl = h('div', { class: 'vectra-sessions' });
-    const sessionsSec = h(
-      'section',
-      { class: 'vectra-section' },
-      h('h3', { class: 'vectra-section-title', text: 'Active & Recent Sessions' }),
-      this.sessionsEl,
-    );
-
     this.auditEl = h('div', { class: 'vectra-audit' });
-    const auditSec = h(
-      'section',
-      { class: 'vectra-section' },
-      h('h3', { class: 'vectra-section-title', text: 'Security Audit Log' }),
-      this.auditEl,
+
+    const agentsView = h(
+      'div',
+      { class: 'vectra-view' },
+      this.toolsEl,
+      spawnForm,
+      h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Sesiones activas y recientes' }), this.sessionsEl),
+      h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Auditoría de seguridad' }), this.auditEl),
+    );
+    this.tabViews.set('agents', agentsView);
+
+    // --- TAB 2: PROJECTS ---
+    this.projectsEl = h('div', { class: 'vectra-sessions' });
+    this.regNameInput = h('input', {
+      class: 'vectra-input',
+      attrs: { type: 'text', placeholder: 'Nombre del proyecto' },
+    }) as HTMLInputElement;
+    this.regPathInput = h('input', {
+      class: 'vectra-input',
+      attrs: { type: 'text', placeholder: 'Ruta absoluta (ej. C:\\Users\\JUAN PABLO\\mi-repo)' },
+    }) as HTMLInputElement;
+    const regBtn = h('button', {
+      class: 'ui-btn vectra-primary',
+      type: 'button',
+      text: 'Registrar proyecto',
+      on: { click: () => void this.registerProject() },
+    });
+
+    const projectsView = h(
+      'div',
+      { class: 'vectra-view', hidden: true },
+      h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Proyectos registrados' }), this.projectsEl),
+      h(
+        'section',
+        { class: 'vectra-section' },
+        h('h3', { class: 'vectra-section-title', text: 'Registrar nuevo proyecto' }),
+        h('div', { class: 'vectra-form-grid' }, this.regNameInput, this.regPathInput),
+        h('div', { class: 'vectra-actions' }, regBtn),
+      ),
+    );
+    this.tabViews.set('projects', projectsView);
+
+    // --- TAB 3: CREATIVE DIRECTION ---
+    this.engineStatusEl = h('div', { class: 'vectra-tool-card' });
+    this.creativeProjectSelect = h('select', { class: 'vectra-input' }) as HTMLSelectElement;
+    this.creativeTitleInput = h('input', {
+      class: 'vectra-input',
+      attrs: { type: 'text', placeholder: 'Título corto (opcional)' },
+    }) as HTMLInputElement;
+    this.creativeDelegateSelect = h('select', { class: 'vectra-input' }) as HTMLSelectElement;
+    for (const [val, label] of [
+      ['', 'Solo motor de video (sin agente)'],
+      ['antigravity', 'Delegar escena a Antigravity'],
+      ['opencode', 'Delegar escena a OpenCode'],
+      ['hermes', 'Delegar escena a Hermes'],
+    ]) {
+      this.creativeDelegateSelect.append(h('option', { attrs: { value: val }, text: label }));
+    }
+    this.creativeIdeaInput = h('textarea', {
+      class: 'vectra-input vectra-textarea',
+      attrs: { rows: '3', placeholder: 'Idea o brief: ej. "Necesito un video promocional para una empresa de software"' },
+    }) as HTMLTextAreaElement;
+
+    const briefBtn = h('button', {
+      class: 'ui-btn vectra-primary',
+      type: 'button',
+      text: 'Crear brief y conceptualizar',
+      on: { click: () => void this.createAndConceptualize() },
+    });
+
+    this.productionsEl = h('div', { class: 'vectra-sessions' });
+
+    const creativeView = h(
+      'div',
+      { class: 'vectra-view', hidden: true },
+      h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Motor audiovisual (videos-explicativos-claude.zip)' }), this.engineStatusEl),
+      h(
+        'section',
+        { class: 'vectra-section' },
+        h('h3', { class: 'vectra-section-title', text: 'Etapa 1 · Nuevo brief creativo' }),
+        h('div', { class: 'vectra-form-grid' }, this.creativeProjectSelect, this.creativeTitleInput, this.creativeDelegateSelect),
+        this.creativeIdeaInput,
+        h('div', { class: 'vectra-actions' }, briefBtn),
+      ),
+      h('section', { class: 'vectra-section' }, h('h3', { class: 'vectra-section-title', text: 'Producciones y aprobaciones' }), this.productionsEl),
+    );
+    this.tabViews.set('creative', creativeView);
+
+    const body = h('div', { class: 'vectra-body' }, this.feedbackEl, agentsView, projectsView, creativeView);
+    const dialog = h(
+      'div',
+      { class: 'vectra-dialog', role: 'dialog', attrs: { 'aria-label': 'Vectra Command Center' } },
+      header,
+      tabsBar,
+      body,
     );
 
-    const body = h('div', { class: 'vectra-body' }, this.toolsEl, spawnForm, sessionsSec, auditSec);
-    const dialog = h('div', { class: 'vectra-dialog', role: 'dialog', attrs: { 'aria-label': 'Vectra Command Center' } }, header, body);
-
-    this.el = h('div', {
-      class: 'vectra-backdrop',
-      hidden: true,
-      on: {
-        click: (e) => {
-          if (e.target === this.el) this.hide();
+    this.el = h(
+      'div',
+      {
+        class: 'vectra-backdrop',
+        hidden: true,
+        on: {
+          click: (e) => {
+            if (e.target === this.el) this.hide();
+          },
         },
       },
-    }, dialog);
+      dialog,
+    );
+  }
+
+  private switchTab(tab: VectraTab): void {
+    this.activeTab = tab;
+    for (const [k, btn] of this.tabBtns.entries()) btn.classList.toggle('is-active', k === tab);
+    for (const [k, view] of this.tabViews.entries()) view.hidden = k !== tab;
   }
 
   toggle(): void {
@@ -170,12 +337,11 @@ export class VectraPanel {
   show(): void {
     this.open = true;
     this.el.hidden = false;
-    void this.loadFolders();
     void this.refresh();
     if (this.refreshTimer === null) {
       this.refreshTimer = window.setInterval(() => {
         if (this.open) void this.refresh();
-      }, 4_000);
+      }, 4_500);
     }
   }
 
@@ -194,36 +360,16 @@ export class VectraPanel {
     this.feedbackEl.classList.toggle('is-error', isError);
   }
 
-  private async loadFolders(): Promise<void> {
-    this.folderSelect.innerHTML = '';
-    this.folderSelect.append(h('option', { attrs: { value: '' }, text: 'Select recent project...' }));
-    const seen = new Set<string>();
-    try {
-      const res = await fetch('/api/spawn/folders');
-      if (res.ok) {
-        const data = (await res.json()) as { folders?: Array<{ path: string }> };
-        for (const f of data.folders ?? []) {
-          if (f.path && !seen.has(f.path)) {
-            seen.add(f.path);
-            this.folderSelect.append(h('option', { attrs: { value: f.path }, text: f.path }));
-          }
-        }
-      }
-    } catch {
-      // Optional
-    }
-  }
-
   private async launch(): Promise<void> {
     const tool = this.toolSelect.value;
     const cwd = this.folderInput.value.trim();
     const prompt = this.promptInput.value.trim();
     const model = this.modelInput.value.trim();
     if (!cwd || !prompt) {
-      this.showFeedback('Project directory and instruction are required.', true);
+      this.showFeedback('Selecciona un directorio de proyecto y escribe una instrucción.', true);
       return;
     }
-    this.showFeedback('Launching agent...');
+    this.showFeedback('Iniciando agente...');
     try {
       const res = await fetch('/api/integrations/spawn', {
         method: 'POST',
@@ -236,57 +382,96 @@ export class VectraPanel {
         return;
       }
       this.promptInput.value = '';
-      this.showFeedback(`Launched ${tool} (${data.sessionId ?? 'ok'})`);
+      this.showFeedback(`Agente iniciado: ${tool} (${data.sessionId ?? 'ok'})`);
       void this.refresh();
     } catch (err) {
-      this.showFeedback(err instanceof Error ? err.message : 'Request failed', true);
+      this.showFeedback(err instanceof Error ? err.message : 'Error de red', true);
     }
+  }
+
+  private async registerProject(): Promise<void> {
+    const name = this.regNameInput.value.trim();
+    const path = this.regPathInput.value.trim();
+    if (!path) {
+      this.showFeedback('Ingresa la ruta absoluta del proyecto.', true);
+      return;
+    }
+    const res = await fetch('/api/vectra/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, path }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      this.showFeedback(data.error || 'No se pudo registrar el proyecto', true);
+      return;
+    }
+    this.regNameInput.value = '';
+    this.regPathInput.value = '';
+    this.showFeedback('Proyecto registrado correctamente.');
+    void this.refresh();
+  }
+
+  private async createAndConceptualize(): Promise<void> {
+    const idea = this.creativeIdeaInput.value.trim();
+    const projectId = this.creativeProjectSelect.value;
+    const title = this.creativeTitleInput.value.trim();
+    if (!idea) {
+      this.showFeedback('Escribe una idea o brief creativo.', true);
+      return;
+    }
+    const res1 = await fetch('/api/vectra/creative/brief', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idea, projectId, ...(title ? { title } : {}) }),
+    });
+    const d1 = (await res1.json()) as { ok?: boolean; production?: ProductionItem; error?: string };
+    if (!res1.ok || !d1.ok || !d1.production) {
+      this.showFeedback(d1.error || 'Error creando brief', true);
+      return;
+    }
+    await fetch(`/api/vectra/creative/${encodeURIComponent(d1.production.id)}/conceptualize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    this.creativeIdeaInput.value = '';
+    this.creativeTitleInput.value = '';
+    this.showFeedback(`Brief conceptualizado: ${d1.production.title}`);
+    void this.refresh();
   }
 
   private async sendInstruction(session: SessionItem, text: string): Promise<void> {
     if (!text.trim()) return;
-    try {
-      const res = await fetch(`/api/integrations/sessions/${encodeURIComponent(session.id)}/instruction`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: session.tool, prompt: text.trim() }),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        this.showFeedback(data.error || `HTTP ${res.status}`, true);
-      } else {
-        this.showFeedback(`Instruction sent to ${session.externalId}`);
-        void this.refresh();
-      }
-    } catch (err) {
-      this.showFeedback(err instanceof Error ? err.message : 'Failed to send instruction', true);
-    }
+    const res = await fetch(`/api/integrations/sessions/${encodeURIComponent(session.id)}/instruction`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tool: session.tool, prompt: text.trim() }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    this.showFeedback(data.ok ? `Instrucción enviada a ${session.externalId}` : (data.error || `HTTP ${res.status}`), !data.ok);
+    if (data.ok) void this.refresh();
   }
 
   private async stopSession(session: SessionItem): Promise<void> {
-    try {
-      const res = await fetch(`/api/integrations/sessions/${encodeURIComponent(session.id)}/stop`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: session.tool }),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        this.showFeedback(data.error || `HTTP ${res.status}`, true);
-      } else {
-        this.showFeedback(`Stopped ${session.externalId}`);
-        void this.refresh();
-      }
-    } catch (err) {
-      this.showFeedback(err instanceof Error ? err.message : 'Failed to stop session', true);
-    }
+    const res = await fetch(`/api/integrations/sessions/${encodeURIComponent(session.id)}/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tool: session.tool }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    this.showFeedback(data.ok ? `Sesión detenida: ${session.externalId}` : (data.error || `HTTP ${res.status}`), !data.ok);
+    if (data.ok) void this.refresh();
   }
 
   async refresh(): Promise<void> {
     try {
-      const [statusRes, sessRes] = await Promise.all([
+      const [statusRes, sessRes, projRes, engRes, prodRes] = await Promise.all([
         fetch('/api/integrations/status'),
         fetch('/api/integrations/sessions'),
+        fetch('/api/vectra/projects'),
+        fetch('/api/vectra/video-engine/status'),
+        fetch('/api/vectra/creative/productions'),
       ]);
       if (statusRes.ok) {
         const st = (await statusRes.json()) as { tools?: ToolSnapshot[]; audit?: AuditItem[] };
@@ -297,8 +482,166 @@ export class VectraPanel {
         const ss = (await sessRes.json()) as { sessions?: SessionItem[] };
         this.renderSessions(ss.sessions ?? []);
       }
+      if (projRes.ok) {
+        const pr = (await projRes.json()) as { projects?: ProjectItem[] };
+        this.renderProjects(pr.projects ?? []);
+      }
+      if (engRes.ok) {
+        this.renderVideoEngine((await engRes.json()) as VideoEngineStatus);
+      }
+      if (prodRes.ok) {
+        const pd = (await prodRes.json()) as { productions?: ProductionItem[] };
+        this.renderProductions(pd.productions ?? []);
+      }
     } catch {
-      // Ignore transient network errors while polling
+      // Ignore transient polling errors
+    }
+  }
+
+  private renderProjects(projects: ProjectItem[]): void {
+    const prevFolder = this.folderSelect.value;
+    this.folderSelect.innerHTML = '';
+    this.folderSelect.append(h('option', { attrs: { value: '' }, text: 'Seleccionar proyecto...' }));
+    this.creativeProjectSelect.innerHTML = '';
+    this.projectsEl.innerHTML = '';
+
+    for (const p of projects) {
+      this.folderSelect.append(h('option', { attrs: { value: p.path }, text: `${p.name} (${p.path})` }));
+      this.creativeProjectSelect.append(h('option', { attrs: { value: p.id }, text: p.name }));
+
+      const useBtn = h('button', {
+        class: 'ui-btn',
+        type: 'button',
+        text: 'Usar en Agentes',
+        on: {
+          click: () => {
+            this.folderInput.value = p.path;
+            this.switchTab('agents');
+          },
+        },
+      });
+      this.projectsEl.append(
+        h(
+          'div',
+          { class: 'vectra-session-card' },
+          h('div', { class: 'vectra-session-head' }, h('strong', { text: p.name }), h('span', { class: 'vectra-badge is-live', text: p.source })),
+          h('div', { class: 'vectra-session-cwd', text: p.path }),
+          p.gitRemote ? h('div', { class: 'vectra-session-act', text: `Git: ${p.gitRemote} (${p.branch ?? 'main'})` }) : '',
+          p.stack ? h('div', { class: 'vectra-session-res', text: p.stack }) : '',
+          h('div', { class: 'vectra-actions' }, useBtn),
+        ),
+      );
+    }
+    if (prevFolder) this.folderSelect.value = prevFolder;
+  }
+
+  private renderVideoEngine(st: VideoEngineStatus): void {
+    this.engineStatusEl.innerHTML = '';
+    const installBtn = h('button', {
+      class: 'ui-btn',
+      type: 'button',
+      text: st.installed ? 'Motor extraído' : 'Instalar desde ZIP',
+      on: {
+        click: async () => {
+          const r = await fetch('/api/vectra/video-engine/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          const d = (await r.json()) as { ok?: boolean; error?: string };
+          this.showFeedback(d.ok ? 'Motor de video instalado desde el ZIP.' : (d.error || 'Error instalando ZIP'), !d.ok);
+          void this.refresh();
+        },
+      },
+    }) as HTMLButtonElement;
+    installBtn.disabled = st.installed;
+
+    this.engineStatusEl.append(
+      h('div', { class: 'vectra-tool-head' }, h('strong', { text: 'videos-explicativos-claude' }), h('span', { class: `vectra-badge ${st.installed ? 'is-live' : 'is-passive'}`, text: st.installed ? 'LISTO' : 'ZIP DISPONIBLE' })),
+      h('div', { class: 'vectra-tool-meta', text: `Python: ${st.pythonOk ? 'OK' : 'No'} · FFmpeg: ${st.ffmpegOk ? 'OK' : 'No'} · Chrome: ${st.chromeOk ? 'OK' : 'No'} · Playwright: ${st.playwrightOk ? 'OK' : 'No'}` }),
+      st.missing.length ? h('div', { class: 'vectra-tool-lim', text: `Faltantes: ${st.missing.join(', ')}` }) : '',
+      h('div', { class: 'vectra-actions' }, installBtn),
+    );
+  }
+
+  private renderProductions(items: ProductionItem[]): void {
+    this.productionsEl.innerHTML = '';
+    if (!items.length) {
+      this.productionsEl.append(h('div', { class: 'vectra-empty', text: 'Aún no hay producciones creadas.' }));
+      return;
+    }
+    for (const p of items) {
+      const produceBtn = h('button', {
+        class: 'ui-btn',
+        type: 'button',
+        text: 'Producir',
+        on: {
+          click: async () => {
+            const delegateTo = this.creativeDelegateSelect.value || undefined;
+            const r = await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/produce`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ delegateTo }),
+            });
+            const d = (await r.json()) as { ok?: boolean; error?: string };
+            this.showFeedback(d.ok ? `Producción iniciada: ${p.title}` : (d.error || 'Error produciendo'), !d.ok);
+            void this.refresh();
+          },
+        },
+      });
+      const evalBtn = h('button', {
+        class: 'ui-btn',
+        type: 'button',
+        text: 'Evaluar',
+        on: {
+          click: async () => {
+            await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/evaluate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: '{}',
+            });
+            void this.refresh();
+          },
+        },
+      });
+      const approveBtn = h('button', {
+        class: 'ui-btn vectra-primary',
+        type: 'button',
+        text: 'Aprobar',
+        on: {
+          click: async () => {
+            await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/decide`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ decision: 'approve' }),
+            });
+            void this.refresh();
+          },
+        },
+      });
+      const changesBtn = h('button', {
+        class: 'ui-btn vectra-danger',
+        type: 'button',
+        text: 'Pedir cambios',
+        on: {
+          click: async () => {
+            await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/decide`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ decision: 'changes', note: 'Ajustar ritmo o visuales' }),
+            });
+            void this.refresh();
+          },
+        },
+      });
+
+      this.productionsEl.append(
+        h(
+          'div',
+          { class: 'vectra-session-card' },
+          h('div', { class: 'vectra-session-head' }, h('strong', { text: `${p.title} (v${p.version})` }), h('span', { class: 'vectra-status is-working', text: p.stage })),
+          h('div', { class: 'vectra-session-cwd', text: `Proyecto: ${p.projectId} · Carpeta: ${p.workDir}` }),
+          p.concept ? h('div', { class: 'vectra-session-act', text: `Guion (${p.concept.approxDurationSec}s): ${p.concept.voiceScript.slice(0, 140)}...` }) : '',
+          p.review ? h('div', { class: 'vectra-session-res', text: `Revisión: ${p.review.findings.join(' | ')}` }) : '',
+          h('div', { class: 'vectra-actions' }, produceBtn, evalBtn, approveBtn, changesBtn),
+        ),
+      );
     }
   }
 
@@ -315,7 +658,7 @@ export class VectraPanel {
           'div',
           { class: 'vectra-tool-card' },
           h('div', { class: 'vectra-tool-head' }, h('strong', { text: t.displayName }), badge),
-          h('div', { class: 'vectra-tool-meta', text: `Active: ${t.activeSessions} · Controllable: ${t.controllableSessions}` }),
+          h('div', { class: 'vectra-tool-meta', text: `Activas: ${t.activeSessions} · Controlables: ${t.controllableSessions}` }),
           lim ? h('div', { class: 'vectra-tool-lim', text: lim }) : '',
         ),
       );
@@ -325,20 +668,20 @@ export class VectraPanel {
   private renderSessions(sessions: SessionItem[]): void {
     this.sessionsEl.innerHTML = '';
     if (sessions.length === 0) {
-      this.sessionsEl.append(h('div', { class: 'vectra-empty', text: 'No recent Antigravity, Hermes, or OpenCode sessions.' }));
+      this.sessionsEl.append(h('div', { class: 'vectra-empty', text: 'Sin sesiones recientes de Antigravity, Hermes u OpenCode.' }));
       return;
     }
     for (const s of sessions.slice(0, 20)) {
       const instInput = h('input', {
         class: 'vectra-input vectra-inline-input',
-        attrs: { type: 'text', placeholder: s.controllable ? 'Follow-up instruction...' : (s.controlReason ?? 'Read-only') },
+        attrs: { type: 'text', placeholder: s.controllable ? 'Instrucción adicional...' : (s.controlReason ?? 'Solo lectura') },
       }) as HTMLInputElement;
       instInput.disabled = !s.controllable;
 
       const sendBtn = h('button', {
         class: 'ui-btn',
         type: 'button',
-        text: 'Send',
+        text: 'Enviar',
         on: { click: () => void this.sendInstruction(s, instInput.value) },
       }) as HTMLButtonElement;
       sendBtn.disabled = !s.controllable;
@@ -346,12 +689,12 @@ export class VectraPanel {
       const stopBtn = h('button', {
         class: 'ui-btn vectra-danger',
         type: 'button',
-        text: 'Stop',
+        text: 'Detener',
         on: { click: () => void this.stopSession(s) },
       }) as HTMLButtonElement;
       stopBtn.disabled = !s.controllable || s.status === 'offline' || s.status === 'done';
 
-      const subTag = s.parentSessionId ? ` · subagent of ${s.parentSessionId.slice(0, 8)}` : '';
+      const subTag = s.parentSessionId ? ` · subagente de ${s.parentSessionId.slice(0, 8)}` : '';
       const lastAct = s.activities[s.activities.length - 1];
       this.sessionsEl.append(
         h(
@@ -366,7 +709,7 @@ export class VectraPanel {
           h('div', { class: 'vectra-session-cwd', text: s.cwd }),
           lastAct ? h('div', { class: 'vectra-session-act', text: lastAct.text }) : '',
           s.lastError ? h('div', { class: 'vectra-session-err', text: `Error: ${s.lastError}` }) : '',
-          s.resultSummary ? h('div', { class: 'vectra-session-res', text: `Result: ${s.resultSummary}` }) : '',
+          s.resultSummary ? h('div', { class: 'vectra-session-res', text: `Resultado: ${s.resultSummary}` }) : '',
           h('div', { class: 'vectra-session-ctrl' }, instInput, sendBtn, stopBtn),
         ),
       );
@@ -376,7 +719,7 @@ export class VectraPanel {
   private renderAudit(items: AuditItem[]): void {
     this.auditEl.innerHTML = '';
     if (items.length === 0) {
-      this.auditEl.append(h('div', { class: 'vectra-empty', text: 'No control actions recorded yet.' }));
+      this.auditEl.append(h('div', { class: 'vectra-empty', text: 'Sin acciones registradas todavía.' }));
       return;
     }
     for (const a of items.slice(0, 8)) {

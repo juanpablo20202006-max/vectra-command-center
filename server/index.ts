@@ -3,6 +3,7 @@
 //   npm run dev    -> tsx server/index.ts --dev (Vite em middleware mode, HMR no mesmo servidor)
 //   npm run demo   -> idem, com --demo (simulador ligado, como HABBLAUD_DEMO=1)
 //   npm start      -> node dist/server/index.js (serve dist/client)
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { codexDirsRefused, isDefaultDir } from './accounts/detect';
@@ -50,6 +51,10 @@ import { OpenCodeSource } from './sources/opencode/source';
 import { ExternalSource } from './sources/external/source';
 import { IntegrationManager } from '../integrations/shared/manager';
 import { createIntegrationRoutes } from '../integrations/shared/http';
+import { ProjectRegistry } from '../integrations/projects/registry';
+import { VideoEngineAdapter } from '../integrations/video-engine/adapter';
+import { CreativeDirectorService } from '../integrations/creative/director';
+import { createVectraRoutes } from '../integrations/vectra/http';
 import { createBuildReader, readBuildInfo } from './build';
 import { UpdateChecker } from './updates/checker';
 import { getLocale, tr } from '../shared/i18n';
@@ -76,6 +81,14 @@ import { BuildingUplink } from './world/uplink';
 import { WorldViewer } from './world/viewer';
 import { createProjectSizes } from './projects/sizes';
 import { groupProjects } from '../shared/projects';
+
+if (existsSync('.env') && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile('.env');
+  } catch {
+    // Ignore malformed .env
+  }
+}
 
 const config = loadConfig();
 const startedAt = Date.now();
@@ -186,6 +199,22 @@ const integrations = new IntegrationManager({
   allowedRoots: allowedWorkspaceRoots,
 });
 void integrations.start();
+
+const vectraProjects = new ProjectRegistry({
+  dataDir: config.dataDir,
+  vectraRoot: config.rootDir,
+  allowedRoots: allowedWorkspaceRoots,
+});
+const videoEngine = new VideoEngineAdapter(config.dataDir);
+const creativeDirector = new CreativeDirectorService({
+  dataDir: config.dataDir,
+  office,
+  accounts,
+  projects: vectraProjects,
+  videoEngine,
+  integrations,
+});
+creativeDirector.syncOfficePresence();
 // Chave local do hook do Codex (codex/key.ts), só com o Codex no escritório: a prova das chamadas do hook que não vêm
 // pelo loopback (no Docker, todas). Fora do Docker, ~/.habblaud/codex-hook.key (a pasta do codex-hook.json que o hook lê),
 // criada se faltar, depois da migração do ~/.codetown lá em cima; no Docker, só lida do arquivo que o docker:up monta
@@ -529,6 +558,13 @@ const api = createApiHandler({
       const a = (req.socket.remoteAddress ?? '').replace(/^::ffff:/i, '');
       return a === '::1' || /^127\./.test(a);
     },
+  }),
+  vectra: createVectraRoutes({
+    projects: vectraProjects,
+    videoEngine,
+    creative: creativeDirector,
+    isRemote: isRemoteRequest,
+    remoteAllows: (req, f) => !isRemoteRequest(req) || (config.remote?.allow.has(f) ?? false),
   }),
 });
 

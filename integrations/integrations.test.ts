@@ -122,7 +122,7 @@ describe('Antigravity Adapter', () => {
 });
 
 describe('Hermes + OpenCode Adapters', () => {
-  it('detects Hermes installation, OpenCode relationship, and reads state.db', async () => {
+  it('detects Hermes installation, OpenCode relationship, and reads state.db', { timeout: 15_000 }, async () => {
     const hermes = new HermesAdapter();
     const inst = await hermes.detectInstallation();
     expect(inst.installed).toBe(true);

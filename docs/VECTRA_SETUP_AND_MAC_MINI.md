@@ -1,77 +1,73 @@
-# Vectra Command Center — Setup, LAN Access & Mac mini Migration Guide
+# Vectra Command Center — Windows, LAN Mobile, Mac mini (8 GB) & Tailscale Guide
 
-**Vectra Command Center** is a local-first AI agent command center built on **Habblaud**, preserving its pixel-art virtual office while adding native adapters for **Google Antigravity (`agy`)**, **Hermes Agent**, and **OpenCode**.
+**Vectra Command Center** is a local-first AI agent, project, and creative production command center built on **Habblaud**, preserving its pixel-art virtual office while adding:
+- **Google Antigravity (`agy`)**, **Hermes Agent**, and **OpenCode** adapters
+- **Project Registry** (including **Civica** and **Vectra Command Center**)
+- **Creative Direction ("Directora Creativa")** + **`videos-explicativos-claude.zip`** integration
 
 ---
 
-## 1. Quick Start (Windows / macOS / Linux)
+## 1. Windows Setup & Running Locally
 
-### Prerequisites
-- **Node.js 22.12+** and **npm**
-- **Git**
-- One or more supported AI tools:
-  - **Google Antigravity** (`agy`)
-  - **Hermes Agent** (`hermes`)
-  - **OpenCode** (`opencode`)
-  - *(Optional)* Claude Code, Codex, Grok Build (preserved from Habblaud)
-
-### Install, Build & Run
-```bash
+```powershell
+cd "C:\Users\JUAN PABLO\repos\vectra-command-center"
 npm install
-npm run vectra:doctor      # Verify detected tools, versions, DBs, and LAN IP
-npm run build              # Build client (Vite) and server (esbuild)
-npm start                  # Start server on http://127.0.0.1:4747
+npm run vectra:doctor
+npm run build
+npm start
 ```
-
-*(Optional)* Install official Antigravity lifecycle hooks (creates an automatic `.bak` backup of `~/.gemini/config/hooks.json`):
-```bash
-npm run vectra:hooks:install
-```
+- Local UI (loopback only): `http://127.0.0.1:4747`
+- `server/index.ts` automatically loads `.env` via `process.loadEnvFile('.env')` on startup.
 
 ---
 
-## 2. Mobile / LAN Access (Same Wi-Fi Network)
+## 2. Mobile LAN Access (Same Wi-Fi)
 
-Habblaud's security model keeps the unauthenticated port (`4747`) strictly bound to `127.0.0.1` (loopback).
-For mobile access over your local network, enable the authenticated HTTPS remote listener (`4748`):
-
-1. Run the interactive setup:
-   ```bash
+1. **Generate credentials & TLS certificates** (already configured in `.env` with `scrypt` hash):
+   ```powershell
    npm run remote:setup
    ```
-   This generates a **scrypt** password hash (never plaintext) and local TLS certificates (`ca.crt`, `server.crt`, `server.key`).
-2. Start Vectra with the generated environment variables, including:
-   ```bash
-   HABBLAUD_REMOTE_ALLOW=permissions,messages,spawn
+2. **Allow port 4748 on Private Wi-Fi in Windows Firewall** (run once in an **Administrator** PowerShell):
+   ```powershell
+   New-NetFirewallRule -DisplayName "Vectra Command Center Remote HTTPS (4748)" -Direction Inbound -Protocol TCP -LocalPort 4748 -Action Allow -Profile Private
    ```
-   *(Never expose `terminal` over LAN unless explicitly required.)*
-3. On your phone (on the same Wi-Fi), open `https://<YOUR-LAN-IP>:4748`, install/trust `ca.crt` if prompted, and log in.
+3. **Start Vectra** (`npm start`) and open from your phone on the same Wi-Fi:
+   - `https://192.168.1.7:4748` (or `https://vectra.local:4748` when `npm run remote:mdns` is running)
+   - Accept the self-signed warning on first visit, install the Habblaud CA certificate (`/remote/ca.crt`), and verify the CA fingerprint.
+4. **Permissions**:
+   - `HABBLAUD_REMOTE_ALLOW=permissions,messages,spawn` enables viewing, approving, sending instructions, and spawning tasks.
+   - `terminal` is **not** enabled remotely by default.
 
 ---
 
-## 3. Architecture & Real Capabilities vs. Limitations
+## 3. Video Production Engine (`videos-explicativos-claude.zip`)
 
-| Tool | Observation | Spawn | Follow-up Instruction | Stop | Permissions |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Google Antigravity (`agy`)** | SQLite (`conversation_summaries.db`) + 6 official `hooks.json` events | `agy -p --input-format stream-json --output-format stream-json` | Yes (for Vectra-spawned sessions via NDJSON stdin) | Yes (for Vectra-spawned sessions) | `PreToolUse` hook gating |
-| **Hermes Agent** | SQLite (`state.db` + `session_turn_leases`) + `config.yaml` | `hermes -z "<prompt>"` | No (one-shot tasks only; external REPL is read-only) | Yes (for Vectra-spawned tasks) | Observed only |
-| **OpenCode** | SQLite (`opencode.db` + `parent_id` subagents) + `opencode serve` | `opencode run --format json "<prompt>"` | Yes (`opencode run --session <id>`) | Yes (for Vectra-spawned tasks) | Observed only |
+- **Technology**: Deterministic HTML5 + SVG + CSS + JS (`motor/explica.js`, `window.seek(t)`), rendered via Playwright + Google Chrome headless and encoded with FFmpeg (`scripts/render.mjs`, `scripts/voz.py`, `scripts/mezcla.py`).
+- **Original ZIP**: Never modified; Vectra extracts it on demand to `<dataDir>/video-engine/videos-explicativos-claude/`.
+- **Required dependencies**: Node.js 22+, Python 3 (`numpy`, `scipy`), `ffmpeg`/`ffprobe`, Google Chrome, `playwright`.
 
 ---
 
-## 4. Migration Guide to Mac mini (macOS)
+## 4. Mac mini Migration Guide (8 GB RAM / 256 GB Storage)
 
-When migrating Vectra Command Center to a **Mac mini**:
+### Hardware & Resource Strategy (8 GB RAM / 256 GB SSD)
+1. **24/7 Lightweight Control Plane**: Keep only the Vectra Command Center server (`~80-120 MB` RAM) and `opencode serve` (on-demand, auto-sleeps after 30 min idle) running continuously via `launchd`.
+2. **On-Demand Heavy Processes**:
+   - Launch `agy -p`, `hermes -z`, `opencode run`, and Chrome/FFmpeg video renders only when tasks are active.
+   - Avoid running multiple heavy headless Chrome renders (`render.mjs`) simultaneously on 8 GB RAM; run one render at a time (`--calidad final` only after `comprobar` passes).
+   - Periodically prune `<dataDir>/video-engine` render caches and old `resultados/` intermediates to protect the 256 GB SSD.
 
-1. **Install Base Toolchain (Homebrew)**:
+### macOS Installation Steps
+1. **Base toolchain**:
    ```bash
-   brew install node@22 git openssl
+   brew install node@22 git openssl ffmpeg python3
+   pip3 install numpy scipy
    ```
-2. **Install AI Tools on macOS**:
-   - **Google Antigravity**: Install `agy` binary to `/usr/local/bin/agy` or `~/.local/bin/agy` and verify `agy --version`.
-   - **Hermes Agent**: Install Hermes (`~/.hermes` on macOS/Linux; `HermesAdapter` automatically resolves `~/.hermes` on macOS vs `%LOCALAPPDATA%\hermes` on Windows).
-   - **OpenCode**: Install `opencode` (`~/.opencode/bin/opencode` or Homebrew) and verify `opencode --version`.
-3. **Clone & Restore Vectra Command Center**:
+2. **AI tools**:
+   - Install **Google Antigravity (`agy`)** to `/usr/local/bin/agy` or `~/.local/bin/agy`.
+   - Install **Hermes Agent** (`~/.hermes/config.yaml` and `state.db`; `HermesAdapter` auto-detects `~/.hermes` on macOS).
+   - Install **OpenCode** (`~/.opencode/bin/opencode`).
+3. **Clone & configure Vectra**:
    ```bash
    git clone <your-private-repo-url> vectra-command-center
    cd vectra-command-center
@@ -80,11 +76,22 @@ When migrating Vectra Command Center to a **Mac mini**:
    npm run vectra:hooks:install
    npm run build
    ```
-4. **Configure LaunchAgent / Background Service**:
+4. **Register Projects (Civica, etc.)**:
+   - Clone `git@github.com:termijow/civica.git` on the Mac mini and register it in the **Proyectos** tab (or `vectra-projects.json`).
+5. **24/7 Auto-Start & Remote HTTPS**:
    ```bash
-   npm run service:install    # Uses Habblaud's macOS launchd service installer
-   npm run remote:setup       # Re-generate TLS certs for the Mac mini's LAN IP
+   npm run service:install
+   npm run remote:setup
    ```
-5. **Verify**:
-   - Run `npm test` and `npm run vectra:doctor`.
-   - Open `http://127.0.0.1:4747` locally and `https://<MAC-MINI-LAN-IP>:4748` from your phone.
+6. **Backups & Updates**:
+   - Back up `~/.habblaud/` (`names.json`, `vectra-projects.json`, `vectra-productions.json`, `vectra-audit.jsonl`, `remote-tls/`) and `.env`.
+   - Update safely with `git pull && npm install && npm run build` and restart the `launchd` service.
+
+---
+
+## 5. Tailscale Remote Access (From Bogotá or Anywhere)
+
+Instead of opening router ports:
+1. Install **Tailscale** on the Mac mini (and on Windows/phone) and sign in to the same Tailnet.
+2. Re-run `npm run remote:setup` on the Mac mini so the TLS certificate includes the Mac mini's Tailscale IP (`100.x.y.z`) and MagicDNS hostname (`<mac-mini>.ts.net`).
+3. Access `https://<mac-mini-tailscale-ip>:4748` securely over WireGuard-encrypted Tailscale from anywhere without exposing ports to the public Internet.

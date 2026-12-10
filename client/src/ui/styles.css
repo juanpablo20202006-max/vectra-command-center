@@ -11894,3 +11894,19 @@ html.is-replay #world {
 .vectra-feedback.is-error { color: #f29ca3; }
 .vectra-sessions { display: flex; flex-direction: column; gap: 8px; }
 .vectra-audit-row, .vectra-empty { font-size: 11px; color: #8e9aba; padding: 2px 0; }
+
+.vectra-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px;
+  background: #141824;
+  border-bottom: 1px solid #2b3247;
+  flex-wrap: wrap;
+}
+.vectra-tab.is-active {
+  background: #2d5aa6;
+  border-color: #4d80d6;
+  color: #fff;
+}
+.vectra-view { display: flex; flex-direction: column; gap: 14px; }
+.vectra-view[hidden] { display: none; }

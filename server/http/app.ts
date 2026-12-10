@@ -122,6 +122,8 @@ export interface ApiDeps {
   push?: (req: IncomingMessage, res: ServerResponse, url: URL, allowed: boolean) => boolean;
   /** Vectra Command Center integrations (/api/integrations/*): Antigravity, Hermes, OpenCode. */
   integrations?: (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
+  /** Vectra Projects, Video Engine & Creative Direction (/api/vectra/*). */
+  vectra?: (req: IncomingMessage, res: ServerResponse, path: string) => boolean;
 }
 
 /** GET /api/agents/:id/terminal (ids nunca contêm '/'). */
@@ -542,6 +544,13 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         return true;
       }
       if (deps.integrations(req, res, path)) return true;
+    }
+    if (path.startsWith('/api/vectra/') && deps.vectra) {
+      if (!trusted(req)) {
+        sendJson(res, 403, { error: denied(req, tr('acesso negado')) });
+        return true;
+      }
+      if (deps.vectra(req, res, path)) return true;
     }
     if (path === '/api/spawn' || path.startsWith('/api/spawn/')) {
       // Abre uma sessão nova no app do Claude: roda código no computador, então a mesma trava das mensagens.
