@@ -103,6 +103,7 @@ export class CreativeDirectorService {
   private proposals: CreativeProposal[] = [];
   private accountId?: string;
   private agentRegistered = false;
+  private activeCreativeJobs = 0;
 
   constructor(private readonly deps: CreativeDirectorDeps) {
     this.file = join(deps.dataDir, 'vectra-productions.json');
@@ -171,8 +172,15 @@ export class CreativeDirectorService {
     }
 
     const pendingApproval = this.productions.some((p) => p.stage === 'pending_approval');
-    const producing = this.productions.some((p) => p.stage === 'producing' || p.stage === 'review');
-    const status = pendingApproval ? 'waiting' : producing ? 'working' : 'idle';
+    const producing =
+      this.activeCreativeJobs > 0 ||
+      this.productions.some(
+        (p) =>
+          p.stage === 'producing' ||
+          p.stage === 'review' ||
+          p.tasks.some((t) => t.status === 'running'),
+      );
+    const status = producing ? 'working' : pendingApproval ? 'waiting' : 'idle';
     const agentId = 'vectra:creative-director';
 
     if (!this.agentRegistered) {
@@ -261,7 +269,7 @@ export class CreativeDirectorService {
     return created;
   }
 
-  promoteProposalToProduction(proposalId: string): { ok: true; production: CreativeProduction } | { ok: false; error: string } {
+  async promoteProposalToProduction(proposalId: string): Promise<{ ok: true; production: CreativeProduction } | { ok: false; error: string }> {
     const prop = this.proposals.find((p) => p.id === proposalId);
     if (!prop) return { ok: false, error: 'Propuesta creativa no encontrada' };
     const brief = this.createBrief({
@@ -276,7 +284,108 @@ export class CreativeDirectorService {
     prop.status = 'in_production';
     prop.productionId = conc.production.id;
     this.save();
-    return { ok: true, production: conc.production };
+    return this.startProduction(conc.production.id);
+  }
+
+  /**
+   * Starts a real controllable agent task inside DIRECCIÓN CREATIVA (studioDir)
+   * and marks Creative Director as working in the virtual office.
+   */
+  async startCreativeAgentTask(opts: {
+    topic: string;
+    projectId: string;
+    count?: number;
+    prompt: string;
+  }): Promise<{ ok: true; productionId: string; sessionId: string } | { ok: false; error: string }> {
+    const brief = this.createBrief({
+      title: opts.topic.slice(0, 48),
+      idea: opts.prompt,
+      projectId: opts.projectId,
+    });
+    if (!brief.ok) return brief;
+    const prod = brief.production;
+    prod.stage = 'producing';
+    this.activeCreativeJobs += 1;
+    this.syncOfficePresence(`Recibida tarea: ${prod.title}`);
+
+    const agentPrompt = [
+      `Eres el agente creativo de DIRECCIÓN CREATIVA en Vectra Command Center.`,
+      `Proyecto objetivo: ${opts.projectId} (${prod.projectPath}).`,
+      `Tarea: ${opts.prompt}`,
+      `Responde con ${opts.count ?? 5} conceptos concretos en español (formato Reel/TikTok/Explainer, título, hook, boceto visual y guion corto).`,
+    ].join('\n');
+
+    const spawnRes = await this.deps.integrations.spawn(
+      'antigravity',
+      { cwd: this.studioDir, prompt: agentPrompt },
+      'creative-director',
+    );
+    if (!spawnRes.ok) {
+      this.activeCreativeJobs = Math.max(0, this.activeCreativeJobs - 1);
+      prod.tasks.push({
+        id: `task-cd-${Date.now()}`,
+        label: opts.topic,
+        tool: 'antigravity',
+        status: 'error',
+        error: spawnRes.error,
+      });
+      prod.stage = 'changes_requested';
+      this.save();
+      this.syncOfficePresence(`Error iniciando agente creativo`);
+      return { ok: false, error: spawnRes.error };
+    }
+
+    const fullSessionId = `antigravity:${spawnRes.sessionId}`;
+    prod.tasks.push({
+      id: `task-cd-${Date.now()}`,
+      label: opts.topic,
+      tool: 'antigravity',
+      sessionId: fullSessionId,
+      status: 'running',
+    });
+    this.save();
+    this.syncOfficePresence(`Trabajando en: ${prod.title}`);
+    return { ok: true, productionId: prod.id, sessionId: fullSessionId };
+  }
+
+  completeCreativeAgentTask(
+    productionId: string,
+    sessionId: string,
+    projectId: string,
+    topic: string,
+    resultText: string,
+    ok: boolean,
+  ): void {
+    this.activeCreativeJobs = Math.max(0, this.activeCreativeJobs - 1);
+    const prod = this.get(productionId);
+    if (prod) {
+      for (const t of prod.tasks) {
+        if (t.sessionId === sessionId) {
+          t.status = ok ? 'done' : 'error';
+          if (!ok) t.error = resultText;
+        }
+      }
+      prod.stage = ok ? 'pending_approval' : 'changes_requested';
+      prod.updatedAt = Date.now();
+    }
+    if (ok && resultText.trim()) {
+      const prop: CreativeProposal = {
+        id: `prop-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        title: topic.slice(0, 60),
+        projectId,
+        format: 'reel',
+        hook: resultText.split('\n')[0]?.slice(0, 120) || topic,
+        concept: resultText.slice(0, 1200),
+        visualSketch: 'Generado por agente creativo en Dirección Creativa',
+        script: resultText.slice(0, 600),
+        status: 'proposed',
+        productionId,
+        createdAt: Date.now(),
+      };
+      this.proposals.push(prop);
+    }
+    this.save();
+    this.syncOfficePresence(ok ? `Listo para revisión: ${topic.slice(0, 28)}` : `Error en tarea creativa`);
   }
 
   list(): CreativeProduction[] {

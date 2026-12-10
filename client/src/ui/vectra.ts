@@ -508,6 +508,7 @@ export class VectraPanel {
       if (coordRes.ok) {
         const cs = (await coordRes.json()) as {
           messages: Array<{ role: string; text: string; office?: string; agent?: string }>;
+          delegations?: Array<{ id: string; office: string; agent: string; status: string; stageLabel?: string; task: string }>;
           pendingApprovals: Array<{ id: string; office: string; agent: string; task: string }>;
           proposals?: Array<{ id: string; title: string; format: string; hook: string; status: string }>;
         };
@@ -575,9 +576,21 @@ export class VectraPanel {
 
   private renderCoordinator(cs: {
     messages: Array<{ role: string; text: string; office?: string; agent?: string }>;
+    delegations?: Array<{ id: string; office: string; agent: string; status: string; stageLabel?: string; task: string }>;
     pendingApprovals: Array<{ id: string; office: string; agent: string; task: string }>;
   }): void {
     this.coordLogEl.innerHTML = '';
+    for (const d of (cs.delegations ?? []).slice(0, 4)) {
+      const badgeCls = d.status === 'done' ? 'is-live' : d.status === 'error' ? 'is-offline' : 'is-passive';
+      this.coordLogEl.append(
+        h(
+          'div',
+          { class: 'vectra-tool-card' },
+          h('div', { class: 'vectra-tool-head' }, h('strong', { text: `${d.office} · ${d.agent}` }), h('span', { class: `vectra-badge ${badgeCls}`, text: d.stageLabel || d.status })),
+          h('div', { class: 'vectra-tool-meta', text: d.task.slice(0, 120) }),
+        ),
+      );
+    }
     for (const m of cs.messages.slice(-20)) {
       const cls = m.role === 'user' ? 'is-user' : m.role === 'error' ? 'is-error' : 'is-agent';
       const tag = m.office ? `${m.role} · ${m.office}${m.agent ? ` (${m.agent})` : ''}` : m.role;

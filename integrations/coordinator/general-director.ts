@@ -31,6 +31,8 @@ export interface CoordinatorDelegation {
   count?: number;
   sensitive: boolean;
   status: 'awaiting_approval' | 'running' | 'done' | 'rejected' | 'error';
+  stageLabel?: string;
+  productionId?: string;
   sessionId?: string;
   result?: string;
   error?: string;
@@ -371,6 +373,7 @@ export class GeneralDirectorService {
         count: d.count,
         sensitive: Boolean(d.sensitive),
         status: d.sensitive ? 'awaiting_approval' : 'running',
+        stageLabel: d.sensitive ? 'Esperando mi aprobación' : `Delegando a ${d.office}`,
       };
       this.delegations.push(del);
 
@@ -482,66 +485,82 @@ export class GeneralDirectorService {
   }
 
   private async executeDelegation(del: CoordinatorDelegation): Promise<void> {
-    if (del.action === 'creative_proposals') {
-      const props = this.deps.creative.generateProposals({
-        topic: del.task,
-        count: del.count ?? 5,
-        projectId: del.projectId,
-      });
-      del.status = 'done';
-      del.updatedAt = Date.now();
-      del.result = props.map((p, i) => `${i + 1}. [${p.format.toUpperCase()}] ${p.title} — Hook: "${p.hook}"`).join('\n');
+    if (del.action === 'creative_proposals' || del.action === 'creative_production') {
+      del.stageLabel = 'Delegando a Dirección Creativa';
       this.pushMessage({
-        role: 'result',
+        role: 'delegation',
         office: 'DIRECCIÓN CREATIVA',
         agent: 'creative-director',
         delegationId: del.id,
-        text: `Dirección Creativa generó ${props.length} propuestas (guardadas en el historial de Dirección Creativa):\n${del.result}`,
+        text: `Delegando a Dirección Creativa (${del.projectId}): ${del.task}`,
       });
-      return;
-    }
 
-    if (del.action === 'creative_production') {
-      const brief = this.deps.creative.createBrief({ idea: del.task, projectId: del.projectId });
-      if (!brief.ok) {
+      const res = await this.deps.creative.startCreativeAgentTask({
+        topic: del.task,
+        projectId: del.projectId,
+        count: del.count ?? 5,
+        prompt: del.task,
+      });
+      if (!res.ok) {
         del.status = 'error';
-        del.error = brief.error;
-        this.pushMessage({ role: 'error', office: 'DIRECCIÓN CREATIVA', delegationId: del.id, text: brief.error });
+        del.stageLabel = 'Error de ejecución';
+        del.error = res.error;
+        del.updatedAt = Date.now();
+        this.pushMessage({
+          role: 'error',
+          office: 'DIRECCIÓN CREATIVA',
+          agent: 'creative-director',
+          delegationId: del.id,
+          text: `No se pudo iniciar la tarea en Dirección Creativa: ${res.error}`,
+        });
         return;
       }
-      this.deps.creative.conceptualize(brief.production.id);
-      del.status = 'done';
-      del.result = `Producción creada (${brief.production.id}): ${brief.production.title}`;
+
+      del.productionId = res.productionId;
+      del.sessionId = res.sessionId;
+      del.status = 'running';
+      del.stageLabel = 'Agente trabajando';
+      del.updatedAt = Date.now();
       this.pushMessage({
-        role: 'result',
+        role: 'delegation',
         office: 'DIRECCIÓN CREATIVA',
-        agent: 'creative-director',
+        agent: 'antigravity',
         delegationId: del.id,
-        text: del.result,
+        text: `Tarea recibida en Dirección Creativa (${res.sessionId}). Agente trabajando...`,
       });
       return;
     }
 
     const tool: IntegrationTool = del.agent === 'creative-director' ? 'antigravity' : del.agent;
+    del.stageLabel = `Delegando a ${del.office}`;
     this.pushMessage({
       role: 'delegation',
       office: del.office,
       agent: tool,
       delegationId: del.id,
-      text: `Delegado a ${tool} en ${del.office} (${del.cwd}): ${del.task}`,
+      text: `Delegando a ${tool} en ${del.office} (${del.cwd}): ${del.task}`,
     });
 
     const res = await this.deps.integrations.spawn(tool, { cwd: del.cwd, prompt: del.task }, 'general-director');
     if (!res.ok) {
       del.status = 'error';
+      del.stageLabel = 'Error de ejecución';
       del.error = res.error;
       del.updatedAt = Date.now();
-      this.pushMessage({ role: 'error', office: del.office, agent: tool, delegationId: del.id, text: res.error });
+      this.pushMessage({ role: 'error', office: del.office, agent: tool, delegationId: del.id, text: `Error de ejecución: ${res.error}` });
       return;
     }
     del.sessionId = `${tool}:${res.sessionId}`;
     del.status = 'running';
+    del.stageLabel = 'Agente trabajando';
     del.updatedAt = Date.now();
+    this.pushMessage({
+      role: 'delegation',
+      office: del.office,
+      agent: tool,
+      delegationId: del.id,
+      text: `Tarea recibida por ${tool} en ${del.office} (${del.sessionId}). Agente trabajando...`,
+    });
   }
 
   private async pollRunningDelegations(): Promise<void> {
@@ -557,27 +576,49 @@ export class GeneralDirectorService {
       if (s.status === 'idle' || s.status === 'done') {
         if (s.resultSummary || s.activities.some((a) => a.kind === 'done' || a.kind === 'respond')) {
           del.status = 'done';
+          del.stageLabel = 'Trabajo terminado';
           del.updatedAt = Date.now();
           del.result = s.resultSummary || s.activities[s.activities.length - 1]?.detail || s.activities[s.activities.length - 1]?.text || 'Tarea completada';
+          if (del.productionId) {
+            this.deps.creative.completeCreativeAgentTask(
+              del.productionId,
+              del.sessionId!,
+              del.projectId,
+              del.task,
+              del.result,
+              true,
+            );
+          }
           this.pushMessage({
             role: 'result',
             office: del.office,
             agent: del.agent,
             delegationId: del.id,
-            text: `Resultado de ${del.agent} (${del.office}):\n${del.result}`,
+            text: `Trabajo terminado en ${del.office} (${del.agent}):\n${del.result}`,
           });
           changed = true;
         }
       } else if (s.status === 'error') {
         del.status = 'error';
+        del.stageLabel = 'Error de ejecución';
         del.updatedAt = Date.now();
         del.error = s.lastError || 'Error en la ejecución del agente';
+        if (del.productionId) {
+          this.deps.creative.completeCreativeAgentTask(
+            del.productionId,
+            del.sessionId!,
+            del.projectId,
+            del.task,
+            del.error,
+            false,
+          );
+        }
         this.pushMessage({
           role: 'error',
           office: del.office,
           agent: del.agent,
           delegationId: del.id,
-          text: `Error en ${del.agent} (${del.office}): ${del.error}`,
+          text: `Error de ejecución en ${del.office} (${del.agent}): ${del.error}`,
         });
         changed = true;
       }

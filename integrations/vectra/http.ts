@@ -141,8 +141,10 @@ export function createVectraRoutes(deps: VectraRoutesDeps) {
         sendJson(res, 403, { error: 'Remote production requires spawn permission' });
         return true;
       }
-      const r = deps.creative.promoteProposalToProduction(decodeURIComponent(propProdMatch[1]));
-      sendJson(res, r.ok ? 200 : 400, r);
+      deps.creative
+        .promoteProposalToProduction(decodeURIComponent(propProdMatch[1]))
+        .then((r) => sendJson(res, r.ok ? 200 : 400, r))
+        .catch((err) => fail(res, err));
       return true;
     }
 
