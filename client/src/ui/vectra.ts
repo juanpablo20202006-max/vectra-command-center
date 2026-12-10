@@ -74,6 +74,7 @@ interface ProductionItem {
   projectId: string;
   workDir: string;
   stage: string;
+  currentStep?: string;
   version: number;
   concept?: {
     objective: string;
@@ -388,6 +389,7 @@ export class VectraPanel {
     this.feedbackEl.hidden = false;
     this.feedbackEl.textContent = msg;
     this.feedbackEl.classList.toggle('is-error', isError);
+    this.feedbackEl.scrollIntoView?.({ block: 'nearest' });
   }
 
   private async launch(): Promise<void> {
@@ -801,11 +803,14 @@ export class VectraPanel {
         text: 'Evaluar',
         on: {
           click: async () => {
-            await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/evaluate`, {
+            this.showFeedback(`Evaluando entregables de "${p.title}"...`);
+            const r = await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/evaluate`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: '{}',
             });
+            const d = (await r.json()) as { ok?: boolean; error?: string };
+            this.showFeedback(d.ok ? `Evaluación completada: ${p.title}` : (d.error || 'Error evaluando'), !d.ok);
             void this.refresh();
           },
         },
@@ -816,11 +821,14 @@ export class VectraPanel {
         text: 'Aprobar',
         on: {
           click: async () => {
-            await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/decide`, {
+            this.showFeedback(`Aprobando "${p.title}"...`);
+            const r = await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/decide`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ decision: 'approve' }),
             });
+            const d = (await r.json()) as { ok?: boolean; error?: string };
+            this.showFeedback(d.ok ? `Producción aprobada: ${p.title}` : (d.error || 'Error al aprobar'), !d.ok);
             void this.refresh();
           },
         },
@@ -831,11 +839,14 @@ export class VectraPanel {
         text: 'Pedir cambios',
         on: {
           click: async () => {
-            await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/decide`, {
+            this.showFeedback(`Solicitando cambios en "${p.title}"...`);
+            const r = await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/decide`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ decision: 'changes', note: 'Ajustar ritmo o visuales' }),
             });
+            const d = (await r.json()) as { ok?: boolean; error?: string };
+            this.showFeedback(d.ok ? `Cambios solicitados para ${p.title}` : (d.error || 'Error solicitando cambios'), !d.ok);
             void this.refresh();
           },
         },
@@ -847,7 +858,7 @@ export class VectraPanel {
         text: 'Generar Video (ElevenLabs + Render)',
         on: {
           click: async () => {
-            this.showFeedback(`Generando voz con ElevenLabs y renderizando video para "${p.title}"...`);
+            this.showFeedback(`Iniciando ElevenLabs + Render para "${p.title}"...`);
             const delegateTo = this.creativeDelegateSelect.value || undefined;
             const r = await fetch(`/api/vectra/creative/${encodeURIComponent(p.id)}/full-produce`, {
               method: 'POST',
@@ -855,7 +866,12 @@ export class VectraPanel {
               body: JSON.stringify({ quality: 'previa', delegateTo }),
             });
             const d = (await r.json()) as { ok?: boolean; error?: string };
-            this.showFeedback(d.ok ? `Video generado y listo para revisión: ${p.title}` : (d.error || 'Error en producción audiovisual'), !d.ok);
+            this.showFeedback(
+              d.ok
+                ? `Render en curso en Dirección Creativa para "${p.title}". El personaje pasó a TRABAJANDO.`
+                : (d.error || 'Error iniciando producción audiovisual'),
+              !d.ok,
+            );
             void this.refresh();
           },
         },
@@ -876,6 +892,7 @@ export class VectraPanel {
           { class: 'vectra-session-card' },
           h('div', { class: 'vectra-session-head' }, h('strong', { text: `${p.title} (v${p.version})` }), h('span', { class: 'vectra-status is-working', text: p.stage })),
           h('div', { class: 'vectra-session-cwd', text: `Proyecto: ${p.projectId} · Carpeta: ${p.workDir}` }),
+          p.currentStep ? h('div', { class: 'vectra-session-act', text: `Estado: ${p.currentStep}` }) : '',
           p.concept ? h('div', { class: 'vectra-session-act', text: `Guion (${p.concept.approxDurationSec}s): ${p.concept.voiceScript.slice(0, 140)}...` }) : '',
           p.review ? h('div', { class: 'vectra-session-res', text: `Revisión: ${p.review.findings.join(' | ')}` }) : '',
           h('div', { class: 'vectra-actions' }, fullBtn, produceBtn, evalBtn, approveBtn, changesBtn, previewLink),

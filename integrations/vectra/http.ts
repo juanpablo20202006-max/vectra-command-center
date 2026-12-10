@@ -447,13 +447,13 @@ export function createVectraRoutes(deps: VectraRoutesDeps) {
                 ? (b.delegateTo as IntegrationTool)
                 : undefined;
             const quality = b.quality === 'final' ? 'final' : 'previa';
-            const r = await deps.creative.produceFull(id, {
+            const r = deps.creative.startFullProductionBackground(id, {
               quality,
               voiceId: typeof b.voiceId === 'string' ? b.voiceId : undefined,
               model: typeof b.model === 'string' ? b.model : undefined,
               delegateTo,
             });
-            return sendJson(res, r.ok ? 200 : 400, r);
+            return sendJson(res, r.ok ? 202 : 400, r);
           }
         })
         .catch((err) => fail(res, err));

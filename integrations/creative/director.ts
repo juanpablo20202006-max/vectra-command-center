@@ -76,6 +76,7 @@ export interface CreativeProduction {
   projectPath: string;
   workDir: string;
   stage: ProductionStage;
+  currentStep?: string;
   createdAt: number;
   updatedAt: number;
   concept?: CreativeConcept;
@@ -636,7 +637,69 @@ export class CreativeDirectorService {
     return { ok: rRes.ok, ...(rRes.ok ? {} : { error: rRes.stderr || 'Error renderizando video' }), production: prod };
   }
 
-  /** Flujo completo: ZIP + scaffold -> ElevenLabs voz.py -> render.mjs + mezcla.py -> evaluación */
+  /** Flujo completo asíncrono: responde de inmediato, marca trabajando y ejecuta ElevenLabs + Render + Evaluación */
+  startFullProductionBackground(
+    id: string,
+    opts?: { quality?: 'previa' | 'final'; voiceId?: string; model?: string; delegateTo?: IntegrationTool },
+  ): { ok: boolean; error?: string; production?: CreativeProduction } {
+    const prod = this.get(id);
+    if (!prod) return { ok: false, error: 'Producción no encontrada' };
+    if (prod.stage === 'producing' && prod.currentStep?.startsWith('Ejecutando')) {
+      return { ok: true, production: prod };
+    }
+
+    prod.stage = 'producing';
+    prod.currentStep = 'Ejecutando: preparando motor audiovisual...';
+    prod.updatedAt = Date.now();
+    this.activeCreativeJobs += 1;
+    this.save();
+    this.syncOfficePresence(`Produciendo video: ${prod.title}`);
+
+    void (async () => {
+      try {
+        const s1 = await this.startProduction(id, { delegateTo: opts?.delegateTo });
+        if (!s1.ok) {
+          prod.stage = 'changes_requested';
+          prod.currentStep = `Error preparando motor: ${s1.error}`;
+          return;
+        }
+        prod.currentStep = 'Ejecutando: generando voz con ElevenLabs...';
+        this.save();
+        this.syncOfficePresence(`Voz ElevenLabs: ${prod.title}`);
+
+        const s2 = await this.generateVoice(id, { voiceId: opts?.voiceId, model: opts?.model });
+        if (!s2.ok) {
+          prod.stage = 'changes_requested';
+          prod.currentStep = `Error en ElevenLabs: ${s2.error ?? 'fallo de voz'}`;
+          return;
+        }
+        prod.currentStep = 'Ejecutando: renderizando escenas (Playwright + FFmpeg)...';
+        this.save();
+        this.syncOfficePresence(`Renderizando: ${prod.title}`);
+
+        const s3 = await this.renderVideo(id, opts?.quality ?? 'previa');
+        if (!s3.ok) {
+          prod.stage = 'changes_requested';
+          prod.currentStep = `Error en render: ${s3.error ?? 'fallo de render'}`;
+          return;
+        }
+        await this.evaluate(id);
+        prod.currentStep = 'Video renderizado y listo para tu aprobación.';
+      } catch (err) {
+        prod.stage = 'changes_requested';
+        prod.currentStep = `Error inesperado: ${err instanceof Error ? err.message : String(err)}`;
+      } finally {
+        this.activeCreativeJobs = Math.max(0, this.activeCreativeJobs - 1);
+        prod.updatedAt = Date.now();
+        this.save();
+        this.syncOfficePresence(prod.currentStep);
+      }
+    })();
+
+    return { ok: true, production: prod };
+  }
+
+  /** Flujo completo síncrono (usado en pruebas o CLI) */
   async produceFull(
     id: string,
     opts?: { quality?: 'previa' | 'final'; voiceId?: string; model?: string; delegateTo?: IntegrationTool },
