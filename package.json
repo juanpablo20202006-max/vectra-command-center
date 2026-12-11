@@ -52,7 +52,7 @@
     "vectra:hooks:install": "node scripts/vectra-install-hooks.mjs"
   },
   "devDependencies": {
-    "@fontsource/pixelify-sans": "^5.3.0",
+    "@fontsource/pixelify-sans": "^5.3.1",
     "@types/node": "^22.20.7",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
